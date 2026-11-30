@@ -634,6 +634,25 @@ private slots:
         QVERIFY(!backend.sendMessage("anyone?"));
     }
 
+    void roomsComeBackAfterAnErrorButNotAfterAKick() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        auto *bookmarks = backend.client()->findExtension<QXmppPepBookmarkManager>();
+        emit bookmarks->bookmarksAdded({QXmppMucBookmark("team@rooms.example.org", "Team", true, {}, {})});
+        auto *muc = backend.client()->findExtension<QXmppMucManagerV2>();
+
+        // Dropped by an error (or a failed self-ping): back in quietly.
+        emit muc->removedFromRoom("team@rooms.example.org", QXmpp::Muc::LeaveReason::Error, std::nullopt);
+        emit muc->removedFromRoom("team@rooms.example.org", QXmpp::Muc::LeaveReason::ServiceShutdown, std::nullopt);
+        QVERIFY(backend.errorText().isEmpty());
+
+        emit muc->removedFromRoom("team@rooms.example.org", QXmpp::Muc::LeaveReason::Kicked, std::nullopt);
+        QVERIFY(backend.errorText().contains("removed"));
+    }
+
     void hugePicturesAreNotDrawn() {
         QTemporaryDir dir;
         const QString path = dir.filePath("small.png");

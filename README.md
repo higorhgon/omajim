@@ -77,6 +77,9 @@ janela: seus contatos à esquerda e a conversa à direita.
   salas ficam no topo da lista, cada mensagem mostra o apelido de quem
   escreveu, e só notificam quando alguém escreve o seu apelido ou manda uma
   mensagem privada. Convites aparecem na lista de contatos.
+  - Se a sala cair (o servidor reiniciou, ou ela parou de responder), o
+    Omajim entra de novo sozinho, esperando um pouco mais a cada tentativa.
+    Se o seu apelido estiver em uso, entra como `apelido_`.
 - Arquivos de dois jeitos, escolhidos no botão "+":
   - **pelo servidor** (HTTP Upload, XEP-0363), como o Gajim e o
     Conversations: funciona em salas e com quem está offline. Ctrl+O, ou

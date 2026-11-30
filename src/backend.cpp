@@ -252,9 +252,13 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
                     setError(tr("%1 is now for members only, and you aren't one.").arg(name));
                     break;
                 case QXmpp::Muc::LeaveReason::ServiceShutdown:
-                    setError(tr("The group chat service of %1 shut down.").arg(name));
+                case QXmpp::Muc::LeaveReason::Error:
+                    // The service restarting, or the room no longer
+                    // answering our self-ping (XEP-0410): back in shortly,
+                    // with "Not in the room" in the header meanwhile.
+                    trace("muc: dropped from " + room + ", rejoining");
+                    scheduleRejoin(room);
                     break;
-                case QXmpp::Muc::LeaveReason::Error: setError(tr("You left %1 because of an error.").arg(name)); break;
                 default: break;
                 }
                 if (room == m_currentChat)
@@ -353,12 +357,18 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
             recoverDroppedMessages();
             // The bookmarks bring their rooms back too, but a server without
             // bookmarks still has the rooms joined in this session.
-            for (auto it = m_rooms.cbegin(); it != m_rooms.cend(); ++it)
+            for (auto it = m_rooms.begin(); it != m_rooms.end(); ++it) {
+                // The nickname we chose may be free again.
+                it->fallbackNickname.clear();
                 if (it->autojoin)
                     enterRoom(it.key());
+            }
         }
         if (state == QXmppClient::DisconnectedState) {
             m_joiningRooms.clear();
+            // Reconnecting enters every room anyway, with fresh waits.
+            m_rejoinPending.clear();
+            m_rejoinAttempts.clear();
             // Whatever was on its way unconfirmed goes again on reconnecting.
             m_sending.clear();
         }
@@ -2320,6 +2330,8 @@ void Backend::refuseRequest(const QString &jid) {
 QString Backend::roomNickname(const QString &jid) const {
     if (auto room = m_muc->findRoom(jid); room && room->joined().value())
         return room->nickname().value();
+    if (const QString fallback = m_rooms.value(jid).fallbackNickname; !fallback.isEmpty())
+        return fallback;
     const QString chosen = m_rooms.value(jid).nickname;
     return chosen.isEmpty() ? QXmppUtils::jidToUser(m_jid) : chosen;
 }
@@ -2369,11 +2381,59 @@ void Backend::enterRoom(const QString &jid) {
         .then(this, [this, jid](QXmpp::Result<QXmppMucRoomV2> &&result) {
             m_joiningRooms.remove(jid);
             if (auto *error = std::get_if<QXmppError>(&result)) {
-                setError(tr("Couldn't join %1: %2")
-                             .arg(m_contacts.nameOf(jid), error->description));
+                const auto stanzaError = error->value<QXmppStanza::Error>();
+                const auto condition = stanzaError ? stanzaError->condition() : QXmppStanza::Error::NoCondition;
+                // Our nickname taken (by someone else, or by a copy of us
+                // the room still holds): in with "nick_" for now, as Gajim.
+                if (condition == QXmppStanza::Error::Conflict && m_rooms.contains(jid)) {
+                    const QString chosen = m_rooms.value(jid).nickname.isEmpty() ? QXmppUtils::jidToUser(m_jid)
+                                                                                 : m_rooms.value(jid).nickname;
+                    const QString tried = roomNickname(jid);
+                    if (tried.size() - chosen.size() < 3) {
+                        m_rooms[jid].fallbackNickname = tried + "_";
+                        enterRoom(jid);
+                        return;
+                    }
+                }
+                // What a retry can't fix: a password, a ban, members only, no
+                // such room. Anything else (the service down, no answer) is
+                // tried again, quietly after the first time.
+                static const QList<QXmppStanza::Error::Condition> lasting{
+                    QXmppStanza::Error::NotAuthorized, QXmppStanza::Error::Forbidden,
+                    QXmppStanza::Error::RegistrationRequired, QXmppStanza::Error::ItemNotFound,
+                    QXmppStanza::Error::NotAllowed, QXmppStanza::Error::Conflict,
+                    QXmppStanza::Error::JidMalformed, QXmppStanza::Error::Gone,
+                    QXmppStanza::Error::NotAcceptable};
+                const bool retrying = m_rejoinAttempts.contains(jid);
+                if (!retrying || lasting.contains(condition))
+                    setError(tr("Couldn't join %1: %2").arg(m_contacts.nameOf(jid), error->description));
+                if (lasting.contains(condition))
+                    m_rejoinAttempts.remove(jid);
+                else
+                    scheduleRejoin(jid);
+            } else {
+                m_rejoinAttempts.remove(jid);
             }
             refreshRoom(jid);
         });
+}
+
+void Backend::scheduleRejoin(const QString &jid) {
+    // Only a room we want to be in: kept to join, or the one on screen.
+    if (!m_rooms.contains(jid) || (!m_rooms.value(jid).autojoin && jid != m_currentChat)
+        || m_rejoinPending.contains(jid))
+        return;
+    static const int delays[] = {5, 15, 30, 60, 120, 300};
+    const int attempt = m_rejoinAttempts.value(jid);
+    const int seconds = delays[std::min<int>(attempt, int(std::size(delays)) - 1)];
+    m_rejoinAttempts.insert(jid, attempt + 1);
+    m_rejoinPending.insert(jid);
+    const QString account = m_jid;
+    QTimer::singleShot(std::chrono::seconds(seconds), this, [this, account, jid] {
+        if (!m_rejoinPending.remove(jid) || account != m_jid || !m_rooms.contains(jid))
+            return;
+        enterRoom(jid);
+    });
 }
 
 void Backend::refreshRoom(const QString &jid) {
@@ -2450,6 +2510,7 @@ bool Backend::joinRoom(const QString &jid, const QString &nickname, const QStrin
     }
     Room room = m_rooms.value(bare);
     room.nickname = nickname.trimmed();
+    room.fallbackNickname.clear();
     room.password = password;
     room.autojoin = true;
     addRoom(bare, room);
@@ -2465,6 +2526,8 @@ void Backend::leaveRoom(const QString &jid) {
     if (auto room = m_muc->findRoom(jid))
         room->leave();
     m_rooms.remove(jid);
+    m_rejoinPending.remove(jid);
+    m_rejoinAttempts.remove(jid);
     m_bookmarks->removeBookmark(jid);
     m_history.setChatOpen(jid, false);
     m_contacts.remove(jid);

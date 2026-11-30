@@ -416,10 +416,16 @@ private:
         QString nickname;
         QString password;
         bool autojoin = true;
+        // Taken in this session when the chosen one was in use; the
+        // bookmark keeps the chosen one.
+        QString fallbackNickname;
     };
     void addRoom(const QString &jid, const Room &room);
     void enterRoom(const QString &jid);
     void refreshRoom(const QString &jid);
+    // Enters a room again after it threw us out on an error or its service
+    // restarted, waiting longer after each failure (Gajim 2.7's rejoin).
+    void scheduleRejoin(const QString &jid);
     void ingestRoomMessage(const QString &roomJid, const QXmppMessage &message, Delivery delivery);
     QString roomNickname(const QString &jid) const;
     void saveBookmark(const QString &jid);
@@ -510,6 +516,8 @@ private:
     QXmppPepBookmarkManager *m_bookmarks = nullptr;
     QHash<QString, Room> m_rooms;
     QSet<QString> m_joiningRooms;
+    QHash<QString, int> m_rejoinAttempts;
+    QSet<QString> m_rejoinPending;
     QVariantList m_invitations;
 
     // Files through the server: uploads and downloads by history line.
