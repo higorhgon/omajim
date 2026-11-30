@@ -2282,7 +2282,7 @@ void Backend::updateTransfer(qint64 id, const QString &state, const QString &pat
     m_history.updateFile(id, state, path);
     m_messages.updateFile(id, state, path);
     if (state == "done" && TextFormat::isImageName(path))
-        m_messages.setPreview(id, path);
+        showPreview(id, path);
 }
 
 bool Backend::addContact(const QString &jid, const QString &name) {
@@ -2966,6 +2966,15 @@ void Backend::openLink(const QString &url) {
         QDesktopServices::openUrl(QUrl(url));
 }
 
+void Backend::showPreview(qint64 id, const QString &path) {
+    // One that would take gigabytes to draw stays a file card, to open
+    // outside if wanted.
+    if (Files::drawableImage(path))
+        m_messages.setPreview(id, path);
+    else
+        trace("preview: too large to draw " + path);
+}
+
 QString Backend::previewPath(const QString &url) const {
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha1).toHex());
     const QString suffix = QFileInfo(QUrl(url).fileName()).suffix().toLower();
@@ -2976,14 +2985,14 @@ void Backend::ensurePreview(const HistoryEntry &entry) {
     if (entry.kind != "file" || !TextFormat::isImageName(entry.body))
         return;
     if (!entry.filePath.isEmpty() && entry.state == "done" && QFileInfo::exists(entry.filePath)) {
-        m_messages.setPreview(entry.id, entry.filePath);
+        showPreview(entry.id, entry.filePath);
         return;
     }
     if (entry.url.isEmpty())
         return;
     const QString path = previewPath(entry.url);
     if (QFileInfo::exists(path)) {
-        m_messages.setPreview(entry.id, path);
+        showPreview(entry.id, path);
         return;
     }
     // Fetching a link tells its server our address, so only for people in
@@ -3012,7 +3021,7 @@ void Backend::ensurePreview(const HistoryEntry &entry) {
         // A preview that doesn't come is no error worth showing: the file
         // can still be downloaded by hand.
         if (reply->error() == QNetworkReply::NoError && file->commit())
-            m_messages.setPreview(id, path);
+            showPreview(id, path);
         else
             file->cancelWriting();
         reply->deleteLater();

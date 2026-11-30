@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QLocale>
 
 namespace Files {
@@ -29,6 +30,12 @@ QString uniquePath(const QString &directory, const QString &fileName) {
 
 QString formatSize(qint64 bytes) {
     return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeSIFormat);
+}
+
+bool drawableImage(const QString &path, int maxSide, qint64 maxPixels) {
+    const QSize size = QImageReader(path).size();
+    return size.isValid() && size.width() <= maxSide && size.height() <= maxSide
+           && qint64(size.width()) * size.height() <= maxPixels;
 }
 
 }

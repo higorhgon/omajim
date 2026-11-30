@@ -479,6 +479,7 @@ private:
     // Shows a picture for an image file line: the file itself when it's on
     // disk, or a copy fetched into the preview cache from a known contact.
     void ensurePreview(const HistoryEntry &entry);
+    void showPreview(qint64 id, const QString &path);
     QString previewPath(const QString &url) const;
     void finishTransfer(qint64 id);
     QList<QSslCertificate> trustedCertificates() const;

@@ -60,7 +60,8 @@ janela: seus contatos à esquerda e a conversa à direita.
 - Links clicáveis nas mensagens, e prévia das imagens: as que você envia ou
   baixa, e as que chegam pelo servidor de contatos e salas conhecidos, até
   10 MB. Imagens de quem não está nos contatos não são baixadas sozinhas,
-  para não revelar o seu endereço.
+  para não revelar o seu endereço. Uma imagem com dimensões absurdas
+  (mais de 50 megapixels) fica só como arquivo, sem prévia.
 - Histórico do servidor (MAM, XEP-0313): ao conectar, busca o que chegou
   enquanto o Omajim estava fechado ou passou por outro dispositivo, e avisa
   numa só notificação. Na primeira conexão de uma conta, traz só as 100

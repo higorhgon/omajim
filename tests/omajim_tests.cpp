@@ -634,6 +634,18 @@ private slots:
         QVERIFY(!backend.sendMessage("anyone?"));
     }
 
+    void hugePicturesAreNotDrawn() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("small.png");
+        QImage image(40, 20, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QVERIFY(image.save(path));
+        QVERIFY(Files::drawableImage(path));
+        QVERIFY(!Files::drawableImage(path, 30));
+        QVERIFY(!Files::drawableImage(path, 100, 500));
+        QVERIFY(!Files::drawableImage(dir.filePath("missing.png")));
+    }
+
     void invitationsCanBeDeclined() {
         QTemporaryDir dir;
         FakeSecretStore secrets;
@@ -1387,10 +1399,24 @@ private slots:
         request.toXml(&requestWriter);
         QVERIFY2(requestXml.contains("<data xmlns=\"urn:xmpp:bob\" cid=\"" + found.value(":gato:").toUtf8() + "\"></data>"), requestXml);
 
-        // A picture must match its cid's hash.
-        const QByteArray gif = "GIF89a not really";
+        // A picture must match its cid's hash, and be one small enough to
+        // draw in the text.
+        auto png = [](int width, int height) {
+            QImage image(width, height, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            QByteArray data;
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            return data;
+        };
+        const QByteArray gif = png(16, 16);
         QVERIFY(!store.store(SmileyStore::cidOf("something else"), gif));
         QVERIFY(store.store(SmileyStore::cidOf(gif), gif));
+        const QByteArray notAPicture = "GIF89a not really";
+        QVERIFY(!store.store(SmileyStore::cidOf(notAPicture), notAPicture));
+        const QByteArray huge = png(2000, 4);
+        QVERIFY(!store.store(SmileyStore::cidOf(huge), huge));
 
         store.remove(":big:");
         QCOMPARE(store.own().size(), 1);

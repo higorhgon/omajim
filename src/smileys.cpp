@@ -31,6 +31,8 @@
 static const qint64 KeptAsIs = 150 * 1024;
 // A still picture over that is shrunk to the size a sticker shows at.
 static const int ShrunkSide = 160;
+// The largest received smiley kept, a side.
+static const int MaxReceivedSide = 1024;
 
 SmileyStore::SmileyStore(const QString &directory, QObject *parent) : QObject(parent), m_directory(directory) {
     QFile file(QDir(directory).filePath("own.json"));
@@ -175,6 +177,15 @@ bool SmileyStore::store(const QString &cid, const QByteArray &data) {
         return false;
     if (!pathOf(cid).isEmpty())
         return true;
+    // A smiley is drawn in the text as it is: one claiming thousands of
+    // pixels a side (a few kilobytes can) isn't kept.
+    {
+        QByteArray copy = data;
+        QBuffer buffer(&copy);
+        const QSize size = QImageReader(&buffer).size();
+        if (!size.isValid() || size.width() > MaxReceivedSide || size.height() > MaxReceivedSide)
+            return false;
+    }
     QDir().mkpath(m_directory);
     QSaveFile file(fileFor(cid));
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
