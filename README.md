@@ -81,6 +81,10 @@ janela: seus contatos à esquerda e a conversa à direita.
   salas ficam no topo da lista, cada mensagem mostra o apelido de quem
   escreveu, e só notificam quando alguém escreve o seu apelido ou manda uma
   mensagem privada. Convites aparecem na lista de contatos.
+  - `@` e o começo de um apelido (ou Tab depois do começo) completam o
+    apelido, quem escreveu por último primeiro; ↑/↓ escolhem, Tab ou Enter
+    confirmam. Na lista de participantes, um clique ou "Mencionar" põe
+    `Apelido: ` na mensagem.
   - Se a sala cair (o servidor reiniciou, ou ela parou de responder), o
     Omajim entra de novo sozinho, esperando um pouco mais a cada tentativa.
     Se o seu apelido estiver em uso, entra como `apelido_`.
@@ -141,6 +145,7 @@ no Gajim, continua na branch `python`.
 | Alt+↑ / Alt+↓ (ou Ctrl+Tab) | Conversa anterior ou seguinte |
 | Enter | Enviar a mensagem |
 | Shift+Enter | Nova linha na mensagem |
+| @ ou Tab (numa sala) | Completar um apelido |
 | Ctrl+O | Enviar um arquivo pelo servidor |
 | Ctrl+Shift+O | Enviar um arquivo direto (SI) |
 | Ctrl+N | Adicionar um contato |

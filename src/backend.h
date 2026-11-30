@@ -282,6 +282,13 @@ public:
                                       const QString &xhtml = {}, const QColor &bubble = {},
                                       const QColor &foreground = {}) const;
     Q_INVOKABLE void openLink(const QString &url);
+    // What the word being typed may become, as Gajim's completion: "@ana"
+    // the room's nicknames, those who wrote last first; "xmpp:jo" the
+    // addresses of contacts and rooms. [{label, detail, insert}], best first.
+    Q_INVOKABLE QVariantList completions(const QString &word, bool lineStart) const;
+    // Nicknames matching what's typed: starting with it first, then those
+    // in recent (who wrote last first), then the order given.
+    static QStringList rankNicknames(const QString &typed, const QStringList &people, const QStringList &recent);
     // The selected messages as "[date time] Name: text" lines, to the clipboard.
     Q_INVOKABLE void copySelectedMessages();
     Q_INVOKABLE void copyText(const QString &text);

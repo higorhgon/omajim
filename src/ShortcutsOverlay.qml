@@ -39,6 +39,7 @@ Popup {
             ["↑", qsTr("Correct your last message")],
             ["Esc", qsTr("Stop correcting")],
             ["Ctrl+. / Ctrl+;", qsTr("Insert an emoji")],
+            ["@ / Tab", qsTr("Complete a nickname in a room")],
             ["Shift+Click / Shift+Drag", qsTr("Select whole messages")],
             ["Ctrl+C", qsTr("Copy the selected messages")] ] },
         { title: qsTr("Vi keys"), keys: [

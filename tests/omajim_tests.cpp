@@ -653,6 +653,37 @@ private slots:
         QVERIFY(Backend::lastSeenText(at(0, 14, 30), {}, true, now, {}).isEmpty());
     }
 
+    void nicknamesCompleteThoseWhoWroteLastFirst() {
+        const QStringList people{"Ana", "Bruno", "anderson", "João", "Mariana"};
+        // Starting with what's typed first, then matching inside; among them,
+        // who wrote last first, then the room's order.
+        QCOMPARE(Backend::rankNicknames("an", people, {"Mariana", "anderson"}),
+                 (QStringList{"anderson", "Ana", "Mariana"}));
+        QCOMPARE(Backend::rankNicknames("joa", people, {}), QStringList{"João"});
+        QCOMPARE(Backend::rankNicknames("", people, {"Bruno"}).first(), QString("Bruno"));
+        QVERIFY(Backend::rankNicknames("zz", people, {}).isEmpty());
+    }
+
+    void addressesCompleteAfterXmpp() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        backend.contacts()->upsert("bob@example.org", "Bob");
+        auto *bookmarks = backend.client()->findExtension<QXmppPepBookmarkManager>();
+        emit bookmarks->bookmarksAdded({QXmppMucBookmark("team@rooms.example.org", "Team", false, {}, {})});
+
+        const QVariantList bob = backend.completions("xmpp:bo", false);
+        QCOMPARE(bob.size(), 1);
+        QCOMPARE(bob.first().toMap().value("insert").toString(), QString("xmpp:bob@example.org "));
+        const QVariantList team = backend.completions("xmpp:tea", false);
+        QCOMPARE(team.first().toMap().value("insert").toString(), QString("xmpp:team@rooms.example.org?join "));
+        // Nicknames only in a room.
+        backend.openChat("bob@example.org");
+        QVERIFY(backend.completions("@b", false).isEmpty());
+    }
+
     void roomsComeBackAfterAnErrorButNotAfterAKick() {
         QTemporaryDir dir;
         FakeSecretStore secrets;

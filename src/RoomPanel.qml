@@ -13,6 +13,13 @@ Popup {
     property var powers: ({})
     readonly property bool moderates: !!powers.setRoles || !!powers.setAffiliations
 
+    // Someone to name in the message field, as Gajim's "Mention…".
+    signal mentioned(string nickname)
+    function mention(nickname) {
+        close()
+        mentioned(nickname)
+    }
+
     function refresh() {
         people = backend.roomParticipants()
         powers = backend.roomPowers()
@@ -113,6 +120,8 @@ Popup {
                 topPadding: 0
                 bottomPadding: 0
                 focusPolicy: Qt.NoFocus
+                // A click names them in the message field.
+                onClicked: if (!row.modelData.self) panel.mention(row.modelData.nickname)
                 background: Rectangle {
                     radius: Math.min(4, theme.radius)
                     color: row.hovered ? panel.ui.hover : "transparent"
@@ -134,7 +143,7 @@ Popup {
                     }
                     IconButton {
                         id: personButton
-                        visible: panel.moderates && !row.modelData.self
+                        visible: !row.modelData.self
                         implicitWidth: 28
                         implicitHeight: 28
                         iconName: "more"
@@ -159,6 +168,14 @@ Popup {
         readonly property bool aboveUs: person.affiliation === "owner" || person.affiliation === "admin"
 
         AppMenuItem {
+            text: qsTr("Mention")
+            onTriggered: panel.mention(personMenu.person.nickname)
+        }
+        AppMenuSeparator {
+            visible: panel.moderates
+            height: visible ? implicitHeight : 0
+        }
+        AppMenuItem {
             visible: !!panel.powers.setRoles && !personMenu.aboveUs
             height: visible ? implicitHeight : 0
             text: personMenu.isModerator ? qsTr("Take moderation") : qsTr("Make moderator")
@@ -170,7 +187,10 @@ Popup {
             text: personMenu.isMember ? qsTr("Take membership") : qsTr("Make member")
             onTriggered: backend.setMember(personMenu.person.nickname, !personMenu.isMember)
         }
-        AppMenuSeparator {}
+        AppMenuSeparator {
+            visible: panel.moderates
+            height: visible ? implicitHeight : 0
+        }
         AppMenuItem {
             visible: !!panel.powers.setRoles && !personMenu.aboveUs
             height: visible ? implicitHeight : 0

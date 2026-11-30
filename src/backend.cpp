@@ -3125,6 +3125,69 @@ void Backend::openLink(const QString &url) {
         QDesktopServices::openUrl(QUrl(url));
 }
 
+QStringList Backend::rankNicknames(const QString &typed, const QStringList &people, const QStringList &recent) {
+    struct Hit {
+        QString nickname;
+        bool prefix;
+        qsizetype recent;
+    };
+    QList<Hit> hits;
+    for (const QString &nickname : people) {
+        if (!typed.isEmpty() && ContactModel::fuzzyScore(typed, nickname) < 0)
+            continue;
+        // Starting with what's typed, accents aside, before matching inside.
+        const bool prefix = typed.isEmpty() || ContactModel::fuzzyScore(typed, nickname.left(typed.size())) >= 0;
+        const qsizetype at = recent.indexOf(nickname);
+        hits.append({nickname, prefix, at < 0 ? std::numeric_limits<qsizetype>::max() : at});
+    }
+    // People come alphabetical: a stable sort keeps that among equals.
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) {
+        if (a.prefix != b.prefix)
+            return a.prefix;
+        return a.recent < b.recent;
+    });
+    QStringList ranked;
+    for (const Hit &hit : std::as_const(hits))
+        ranked << hit.nickname;
+    return ranked;
+}
+
+QVariantList Backend::completions(const QString &word, bool lineStart) const {
+    static const int Limit = 8;
+    QVariantList list;
+    if (word.startsWith(QStringLiteral("xmpp:"), Qt::CaseInsensitive)) {
+        const QVariantList found = m_contacts.destinations(word.mid(5));
+        for (const QVariant &item : found) {
+            const QVariantMap map = item.toMap();
+            const QString jid = map.value("jid").toString();
+            const bool room = map.value("isRoom").toBool();
+            list << QVariantMap{{"label", map.value("name")}, {"detail", jid},
+                                {"insert", "xmpp:" + jid + (room ? "?join " : " ")}};
+            if (list.size() == Limit)
+                break;
+        }
+        return list;
+    }
+    if (!m_rooms.contains(m_currentChat))
+        return list;
+    const QString needle = word.startsWith('@') ? word.mid(1) : word;
+    if (needle.isEmpty() && !word.startsWith('@'))
+        return list;
+    // Those who wrote last come first: who one answers, usually.
+    QStringList recent;
+    const QList<HistoryEntry> &entries = m_messages.entries();
+    for (qsizetype i = entries.size() - 1; i >= 0 && recent.size() < 50; --i)
+        if (!entries[i].sender.isEmpty() && !recent.contains(entries[i].sender))
+            recent << entries[i].sender;
+    QStringList people = currentRoomParticipants();
+    people.removeAll(roomNickname(m_currentChat));
+    const QStringList ranked = rankNicknames(needle, people, recent);
+    for (qsizetype i = 0; i < std::min<qsizetype>(ranked.size(), Limit); ++i)
+        list << QVariantMap{{"label", ranked[i]}, {"detail", QString()},
+                            {"insert", ranked[i] + (lineStart ? QStringLiteral(": ") : QStringLiteral(" "))}};
+    return list;
+}
+
 void Backend::showPreview(qint64 id, const QString &path) {
     // One that would take gigabytes to draw stays a file card, to open
     // outside if wanted.

@@ -187,6 +187,69 @@ Rectangle {
         composer.cursorPosition = start + text.length
         composer.forceActiveFocus()
     }
+    // Someone in the room, by name: "Ana: " to start a message, as Gajim's
+    // "Mention…", or "Ana " in the middle of one.
+    function mention(nickname) {
+        const before = composer.getText(0, composer.selectionStart)
+        const lineStart = before.trim() === ""
+        const gap = lineStart || /\s$/.test(before) ? "" : " "
+        insertInComposer(gap + nickname + (lineStart ? ": " : " "))
+    }
+
+    // Completing the word being typed, as Gajim does: after "@" the room's
+    // nicknames, those who wrote last first (Tab does it for any word in a
+    // room); after "xmpp:" the addresses of contacts and rooms.
+    property var completionItems: []
+    property int completionIndex: 0
+    property int completionStart: -1
+    function updateCompletion(forced) {
+        if (composer.selectionStart !== composer.selectionEnd) {
+            closeCompletion()
+            return false
+        }
+        const before = composer.getText(0, composer.cursorPosition)
+        const match = /(\S+)$/.exec(before)
+        const word = match ? match[1] : ""
+        const automatic = word.startsWith("@") || word.toLowerCase().startsWith("xmpp:")
+        if (word === "" || !(automatic || forced)) {
+            closeCompletion()
+            return false
+        }
+        const start = before.length - word.length
+        const items = backend.completions(word, before.slice(0, start).trim() === "")
+        if (items.length === 0) {
+            closeCompletion()
+            return false
+        }
+        completionItems = items
+        completionIndex = Math.min(completionIndex, items.length - 1)
+        if (start !== completionStart)
+            completionIndex = 0
+        completionStart = start
+        completionPopup.open()
+        return true
+    }
+    function closeCompletion() {
+        completionStart = -1
+        completionIndex = 0
+        completionPopup.close()
+    }
+    function stepCompletion(step) {
+        const count = completionItems.length
+        completionIndex = (completionIndex + step + count) % count
+    }
+    function acceptCompletion(index) {
+        const item = completionItems[index]
+        const start = completionStart
+        closeCompletion()
+        if (!item || start < 0)
+            return
+        composer.remove(start, composer.cursorPosition)
+        composerFormat.insertPlain(composer.textDocument, start, item.insert)
+        composer.cursorPosition = start + item.insert.length
+        composer.forceActiveFocus()
+    }
+
     function pastePlain() {
         const text = backend.clipboardText()
         if (text !== "")
@@ -263,6 +326,7 @@ Rectangle {
     Connections {
         target: backend
         function onCurrentChatChanged() {
+            pane.closeCompletion()
             pane.restoreDraft()
             searchBar.visible = false
             pane.searchHits = []
@@ -361,6 +425,7 @@ Rectangle {
 
                 RoomPanel {
                     id: participantsPopup
+                    onMentioned: nickname => pane.mention(nickname)
                     y: parent.height + 4
                     x: parent.width - width
                 }
@@ -974,11 +1039,71 @@ Rectangle {
         // The message field, framed like Hype's editors: the panel color,
         // a border that takes the accent while you write.
         Rectangle {
+            id: composerFrame
             Layout.fillWidth: true
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             Layout.bottomMargin: 20
             implicitHeight: Math.min(180, composerRow.implicitHeight + 16)
+
+            // The completions, over the field; the field keeps the focus,
+            // and its keys move through them.
+            Popup {
+                id: completionPopup
+                objectName: "completionPopup"
+                x: 0
+                y: -height - 6
+                width: Math.min(360, composerFrame.width)
+                padding: 4
+                closePolicy: Popup.CloseOnPressOutside
+                background: Rectangle {
+                    color: pane.ui.panel
+                    border.color: pane.ui.border
+                    radius: theme.radius
+                }
+                contentItem: ListView {
+                    implicitHeight: contentHeight
+                    interactive: false
+                    model: pane.completionItems
+                    currentIndex: pane.completionIndex
+                    delegate: ItemDelegate {
+                        id: completionRow
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        implicitHeight: 30
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: 0
+                        bottomPadding: 0
+                        focusPolicy: Qt.NoFocus
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: completionRow.index === pane.completionIndex ? pane.ui.selection
+                                   : completionRow.hovered ? pane.ui.hover : "transparent"
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+                            Label {
+                                text: completionRow.modelData.label
+                                color: completionRow.index === pane.completionIndex ? pane.ui.selectionText : pane.ui.foreground
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: completionRow.width * 0.6
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: completionRow.modelData.detail
+                                visible: text !== ""
+                                color: completionRow.index === pane.completionIndex ? pane.ui.selectionText : pane.ui.muted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                        }
+                        onClicked: pane.acceptCompletion(completionRow.index)
+                    }
+                }
+            }
             radius: theme.radius
             color: pane.ui.panel
             border.color: composer.activeFocus ? pane.ui.accent : pane.ui.border
@@ -1157,6 +1282,7 @@ Rectangle {
                             if (pane.loadingDraft)
                                 return
                             pane.keepDraft()
+                            Qt.callLater(() => pane.updateCompletion(completionPopup.visible))
                             backend.setComposing(length > 0)
                             // What was typed after picking a format with
                             // nothing selected takes it.
@@ -1169,6 +1295,8 @@ Rectangle {
                             }
                         }
                         onCursorPositionChanged: {
+                            if (completionPopup.visible)
+                                Qt.callLater(() => pane.updateCompletion(true))
                             if (pane.pendingFormat && length === pane.pendingFormat.length
                                     && cursorPosition !== pane.pendingFormat.at)
                                 pane.pendingFormat = null
@@ -1194,7 +1322,28 @@ Rectangle {
                             }
                         }
                         // Up in an empty field brings back our last line to correct.
+                        // With completions shown, ↑ ↓ pick one, Tab or Enter
+                        // takes it, Esc closes them; Tab in a room completes a
+                        // nickname, IRC style.
+                        Keys.onTabPressed: event => {
+                            if (completionPopup.visible)
+                                pane.acceptCompletion(pane.completionIndex)
+                            else if (pane.updateCompletion(true) && pane.completionItems.length === 1)
+                                pane.acceptCompletion(0)
+                            else
+                                event.accepted = completionPopup.visible
+                        }
+                        Keys.onDownPressed: event => {
+                            if (completionPopup.visible)
+                                pane.stepCompletion(1)
+                            else
+                                event.accepted = false
+                        }
                         Keys.onUpPressed: event => {
+                            if (completionPopup.visible) {
+                                pane.stepCompletion(-1)
+                                return
+                            }
                             const last = length === 0 ? backend.startEditingLast() : ""
                             if (last !== "") {
                                 pane.setComposerText(last)
@@ -1203,7 +1352,9 @@ Rectangle {
                             }
                         }
                         Keys.onEscapePressed: event => {
-                            if (backend.editing) {
+                            if (completionPopup.visible) {
+                                pane.closeCompletion()
+                            } else if (backend.editing) {
                                 backend.cancelEditing()
                                 pane.restoreDraft()
                             } else if (backend.replyingTo !== "") {
@@ -1215,7 +1366,9 @@ Rectangle {
                         }
                         // Enter sends; Shift+Enter starts a new line.
                         Keys.onReturnPressed: event => {
-                            if (event.modifiers & Qt.ShiftModifier)
+                            if (completionPopup.visible && !(event.modifiers & Qt.ShiftModifier))
+                                pane.acceptCompletion(pane.completionIndex)
+                            else if (event.modifiers & Qt.ShiftModifier)
                                 event.accepted = false
                             else
                                 pane.send()
