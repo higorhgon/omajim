@@ -18,7 +18,7 @@ static QString serverName() {
 #endif
 }
 
-bool Instance::claim() {
+bool Instance::claim(const QString &uri) {
     const QString name = serverName();
 #ifdef Q_OS_MACOS
     // Serializa a abertura e a limpeza do socket deixado por um encerramento abrupto.
@@ -29,7 +29,7 @@ bool Instance::claim() {
     QLocalSocket other;
     other.connectToServer(name);
     if (other.waitForConnected(500)) {
-        other.write("show\n");
+        other.write(uri.isEmpty() ? QByteArray("show\n") : "open " + uri.toUtf8() + "\n");
         other.waitForBytesWritten(1000);
         other.disconnectFromServer();
         return false;
@@ -46,7 +46,16 @@ bool Instance::claim() {
     connect(server, &QLocalServer::newConnection, this, [this, server] {
         while (QLocalSocket *socket = server->nextPendingConnection()) {
             connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-            Show();
+            // A line each: "show", or "open <xmpp: link>".
+            connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+                while (socket->canReadLine()) {
+                    const QString line = QString::fromUtf8(socket->readLine()).trimmed();
+                    if (line.startsWith(QLatin1String("open ")))
+                        Open(line.mid(5));
+                    else
+                        Show();
+                }
+            });
         }
     });
     return true;

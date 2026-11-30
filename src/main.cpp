@@ -10,6 +10,7 @@
 #include <QDBusVariant>
 #endif
 #include <QDir>
+#include <QTimer>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
@@ -84,8 +85,13 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon::fromTheme("omajim"));
 #endif
 
+    // An xmpp: link the desktop opens with us (omajim.desktop's %u).
+    QString uri;
+    for (const QString &argument : app.arguments().mid(1))
+        if (argument.startsWith(QLatin1String("xmpp:"), Qt::CaseInsensitive))
+            uri = argument;
     Instance instance;
-    if (!instance.claim())
+    if (!instance.claim(uri))
         return 0;
 
     // Closing the window only hides it while the tray can bring it back, so
@@ -170,6 +176,13 @@ int main(int argc, char *argv[]) {
         window->requestActivate();
     };
     QObject::connect(&instance, &Instance::showRequested, window, showWindow);
+    QObject::connect(&instance, &Instance::openRequested, window, [&accounts, showWindow](const QString &link) {
+        showWindow();
+        accounts.current()->openUri(link);
+    });
+    // The account's history opens as it starts; the link waits for that.
+    if (!uri.isEmpty())
+        QTimer::singleShot(0, &accounts, [&accounts, uri] { accounts.current()->openUri(uri); });
     QObject::connect(&tray, &Tray::toggleWindowRequested, window, [window, showWindow] {
         if (window->isVisible() && window->isActive())
             window->hide();

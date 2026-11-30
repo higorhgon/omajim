@@ -63,6 +63,7 @@
 #include <QXmppTask.h>
 #include <QXmppTransferManager.h>
 #include <QXmppStanzaId.h>
+#include <QXmppUri.h>
 #include <QXmppUtils.h>
 #include <QXmppVCardIq.h>
 #include <QXmppVersionManager.h>
@@ -3121,8 +3122,63 @@ void Backend::fetchSmileys(const HistoryEntry &entry, const QString &from) {
 }
 
 void Backend::openLink(const QString &url) {
+    // Ours to open, not another program's (or Gajim's, if it's installed).
+    if (QUrl(url).scheme().compare(QStringLiteral("xmpp"), Qt::CaseInsensitive) == 0) {
+        openUri(url);
+        return;
+    }
     if (TextFormat::isOpenableLink(url))
         QDesktopServices::openUrl(QUrl(url));
+}
+
+bool Backend::openUri(const QString &text) {
+    auto parsed = QXmppUri::fromString(text.trimmed());
+    const QXmppUri *uri = std::get_if<QXmppUri>(&parsed);
+    const QString jid = uri ? normalizedJid(uri->jid()) : QString();
+    if (jid.isEmpty()) {
+        setError(tr("%1 isn't a valid xmpp: address.").arg(text.trimmed()));
+        return false;
+    }
+    if (m_jid.isEmpty())
+        return false;
+    const std::any query = uri->query();
+    if (const auto *join = std::any_cast<QXmpp::Uri::Join>(&query)) {
+        if (m_rooms.contains(jid))
+            openChat(jid);
+        else
+            emit joinRoomRequested(jid, join->password);
+        return true;
+    }
+    const auto *roster = std::any_cast<QXmpp::Uri::Roster>(&query);
+    if (roster || std::any_cast<QXmpp::Uri::Subscribe>(&query)) {
+        if (m_knownContacts.contains(jid))
+            openChat(jid);
+        else
+            emit addContactRequested(jid, roster ? roster->name : QString());
+        return true;
+    }
+    if (const auto *message = std::any_cast<QXmpp::Uri::Message>(&query)) {
+        openChat(jid);
+        if (!message->body.isEmpty())
+            emit composeRequested(message->body);
+        return true;
+    }
+    // Just an address: a room or a person we know, or else the server says
+    // whether it's a room.
+    if (m_rooms.contains(jid) || m_knownContacts.contains(jid) || !jid.contains('@') || !m_client->isAuthenticated()) {
+        openChat(jid);
+        return true;
+    }
+    const QString account = m_jid;
+    m_muc->isMucRoom(jid).then(this, [this, account, jid](QXmpp::Result<bool> &&result) {
+        if (account != m_jid)
+            return;
+        if (const bool *room = std::get_if<bool>(&result); room && *room)
+            emit joinRoomRequested(jid, {});
+        else
+            openChat(jid);
+    });
+    return true;
 }
 
 QStringList Backend::rankNicknames(const QString &typed, const QStringList &people, const QStringList &recent) {

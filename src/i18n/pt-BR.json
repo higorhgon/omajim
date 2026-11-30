@@ -20,6 +20,7 @@
   "%1 is offline. Files go directly to a connected device, so try again when they're online.": "%1 está offline. Os arquivos vão direto para um dispositivo conectado, então tente de novo quando a pessoa estiver online.",
   "%1 isn't a Gajim history this version can read: %2": "%1 não é um histórico do Gajim que esta versão consiga ler: %2",
   "%1 isn't a picture.": "%1 não é uma imagem.",
+  "%1 isn't a valid xmpp: address.": "%1 não é um endereço xmpp: válido.",
   "%1 isn't there anymore.": "%1 não existe mais.",
   "%1 of %2": "%1 de %2",
   "%1 wants to add you as a contact.": "%1 quer adicionar você como contato.",

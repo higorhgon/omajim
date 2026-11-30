@@ -96,6 +96,20 @@ ApplicationWindow {
         }
     }
 
+    // An xmpp: link asks before joining a room or adding someone, with the
+    // address (and the room's password) already filled in.
+    Connections {
+        target: backend
+        function onJoinRoomRequested(jid, password) {
+            joinRoomDialog.preset = {jid: jid, password: password}
+            joinRoomDialog.open()
+        }
+        function onAddContactRequested(jid, name) {
+            addContactDialog.preset = {jid: jid, name: name}
+            addContactDialog.open()
+        }
+    }
+
     // ? opens the shortcuts like in Omarchy's other apps, except while
     // typing, where it's a character; F1 and Ctrl+/ work everywhere.
     Shortcut { sequences: ["?", "Shift+?"]; enabled: !win.typing; onActivated: shortcutsOverlay.open() }
@@ -647,10 +661,16 @@ ApplicationWindow {
             subtitle: qsTr("They'll be asked to share their status with you.")
             acceptText: qsTr("Add")
             acceptEnabled: newJid.text.indexOf("@") > 0
+            // Filled in by an xmpp: link, for the next opening only.
+            property var preset: ({})
             onOpened: {
-                newJid.text = ""
-                newName.text = ""
-                newJid.forceActiveFocus()
+                newJid.text = preset.jid || ""
+                newName.text = preset.name || ""
+                preset = {}
+                if (newJid.text === "")
+                    newJid.forceActiveFocus()
+                else
+                    newName.forceActiveFocus()
             }
             onAccepted: backend.addContact(newJid.text, newName.text)
 
@@ -675,11 +695,16 @@ ApplicationWindow {
             subtitle: qsTr("The room is saved on your server, so it comes back on your other devices and next time.")
             acceptText: qsTr("Join")
             acceptEnabled: roomJid.text.indexOf("@") > 0
+            property var preset: ({})
             onOpened: {
-                roomJid.text = ""
+                roomJid.text = preset.jid || ""
                 roomNick.text = ""
-                roomPassword.text = ""
-                roomJid.forceActiveFocus()
+                roomPassword.text = preset.password || ""
+                preset = {}
+                if (roomJid.text === "")
+                    roomJid.forceActiveFocus()
+                else
+                    roomNick.forceActiveFocus()
             }
             onAccepted: backend.joinRoom(roomJid.text, roomNick.text, roomPassword.text)
 

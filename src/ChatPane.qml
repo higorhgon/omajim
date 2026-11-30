@@ -334,6 +334,12 @@ Rectangle {
             if (backend.currentChat !== "")
                 composer.forceActiveFocus()
         }
+        // An xmpp:…?message link's text, unless something is written already.
+        function onComposeRequested(text) {
+            if (composer.length === 0)
+                pane.setComposerText(text)
+            composer.forceActiveFocus()
+        }
         function onReplyChanged() {
             if (backend.replyingTo !== "")
                 composer.forceActiveFocus()

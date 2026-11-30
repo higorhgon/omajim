@@ -57,6 +57,12 @@ janela: seus contatos à esquerda e a conversa à direita.
 - Respostas (XEP-0461) e reações (XEP-0444): a mensagem respondida aparece
   citada (um clique leva até ela) e as reações aparecem embaixo. Clique
   direito numa mensagem para responder, reagir ou copiar o texto.
+- Links `xmpp:` abrem no próprio Omajim, numa mensagem ou vindos do
+  navegador (o Omajim se registra para eles): o de uma pessoa abre a
+  conversa; o de uma sala (`?join`, com a senha quando o link traz
+  `;password=`) abre "Entrar numa sala" já preenchido, e `?roster` abre
+  "Adicionar contato". Nada entra nem é adicionado sem você confirmar.
+  Ao digitar `xmpp:`, o campo sugere os endereços dos contatos e salas.
 - Links clicáveis nas mensagens, e prévia das imagens: as que você envia ou
   baixa, e as que chegam pelo servidor de contatos e salas conhecidos, até
   10 MB. Imagens de quem não está nos contatos não são baixadas sozinhas,

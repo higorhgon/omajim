@@ -634,6 +634,41 @@ private slots:
         QVERIFY(!backend.sendMessage("anyone?"));
     }
 
+    void xmppLinksOpenHereAndAskFirst() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        QSignalSpy join(&backend, &Backend::joinRoomRequested);
+        QSignalSpy add(&backend, &Backend::addContactRequested);
+        QSignalSpy compose(&backend, &Backend::composeRequested);
+
+        // A room's link, with its password (Gajim 2.7, #12814): asked, not joined.
+        QVERIFY(backend.openUri("xmpp:Team@rooms.example.org?join;password=s3cret"));
+        QCOMPARE(join.count(), 1);
+        QCOMPARE(join.first().at(0).toString(), QString("team@rooms.example.org"));
+        QCOMPARE(join.first().at(1).toString(), QString("s3cret"));
+        QVERIFY(backend.currentChat().isEmpty());
+
+        QVERIFY(backend.openUri("xmpp:carol@example.org?roster;name=Carol"));
+        QCOMPARE(add.count(), 1);
+        QCOMPARE(add.first().at(0).toString(), QString("carol@example.org"));
+        QCOMPARE(add.first().at(1).toString(), QString("Carol"));
+
+        QVERIFY(backend.openUri("xmpp:bob@example.org?message;body=Oi%20Bob"));
+        QCOMPARE(backend.currentChat(), QString("bob@example.org"));
+        QCOMPARE(compose.count(), 1);
+        QCOMPARE(compose.first().at(0).toString(), QString("Oi Bob"));
+
+        // A link in a message opens here, not in another program.
+        backend.openLink("xmpp:dave@example.org/phone");
+        QCOMPARE(backend.currentChat(), QString("dave@example.org"));
+
+        QVERIFY(!backend.openUri("xmpp:"));
+        QVERIFY(!backend.errorText().isEmpty());
+    }
+
     void lastSeenSaysWhenSomeoneWasAround() {
         const QDateTime now = QDateTime(QDate(2026, 11, 30), QTime(15, 0)).toUTC();
         const QString time = QLocale().toString(QTime(14, 30), QLocale::ShortFormat);

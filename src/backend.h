@@ -282,6 +282,13 @@ public:
                                       const QString &xhtml = {}, const QColor &bubble = {},
                                       const QColor &foreground = {}) const;
     Q_INVOKABLE void openLink(const QString &url);
+    // An xmpp: address (RFC 5122, XEP-0147), from a link in a message or
+    // handed over by the desktop. A person's opens the conversation; ?join,
+    // or an address that turns out to be a room, offers to join it with the
+    // password the link carries; ?roster and ?subscribe offer to add the
+    // contact; ?message also puts its text in an empty message field.
+    // Nothing is joined or added without asking. False when it isn't one.
+    Q_INVOKABLE bool openUri(const QString &uri);
     // What the word being typed may become, as Gajim's completion: "@ana"
     // the room's nicknames, those who wrote last first; "xmpp:jo" the
     // addresses of contacts and rooms. [{label, detail, insert}], best first.
@@ -385,6 +392,11 @@ signals:
     void historySyncChanged();
     void smileyPicturePicked(const QString &path);
     void lastSeenChanged();
+    // From an xmpp: link: the window asks before joining or adding.
+    void joinRoomRequested(const QString &jid, const QString &password);
+    void addContactRequested(const QString &jid, const QString &name);
+    // Text for the open conversation's message field, if it's empty.
+    void composeRequested(const QString &text);
 
 private:
     struct Transfer {
