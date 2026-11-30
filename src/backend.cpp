@@ -21,6 +21,8 @@
 #include <QImage>
 #include <QMimeData>
 #include <QDesktopServices>
+#include <QDomElement>
+#include <QXmlStreamWriter>
 #include <QGuiApplication>
 #include <QDir>
 #include <QFile>
@@ -39,6 +41,7 @@
 #include <QXmppDiscoveryIq.h>
 #include <QXmppDiscoveryManager.h>
 #include <QXmppHttpUploadManager.h>
+#include <QXmppIq.h>
 #include <QXmppLogger.h>
 #include <QXmppFallback.h>
 #include <QXmppMessage.h>
@@ -133,6 +136,17 @@ static const int RoomHistoryStanzas = 50;
 
 // Pictures larger than this aren't fetched just to preview them.
 static const qint64 PreviewLimit = 10 * 1024 * 1024;
+
+// Asks when someone was last around (XEP-0012 Last Activity); sent to a
+// bare address, their server answers for the time since they signed out.
+class LastActivityIq : public QXmppIq {
+protected:
+    void toXmlElementFromChild(QXmlStreamWriter *writer) const override {
+        writer->writeStartElement(QStringLiteral("query"));
+        writer->writeDefaultNamespace(QStringLiteral("jabber:iq:last"));
+        writer->writeEndElement();
+    }
+};
 
 Backend::Backend(const QString &configDirectory, const QString &dataDirectory, FilePicker *filePicker,
                  SecretStore *secrets, Notifier *notifier, QObject *parent, const QString &downloadDirectory)
@@ -339,6 +353,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
         if (state == QXmppClient::DisconnectedState) {
             m_contacts.setAllOffline();
             emit currentChatChanged();
+            emit lastSeenChanged();
         }
         if (state == QXmppClient::ConnectedState) {
             dismissError();
@@ -1152,6 +1167,8 @@ QString Backend::ownAvatar() const {
 
 QXmppPresence Backend::ownPresence(const QString &status) const {
     QXmppPresence presence = presenceFor(status);
+    if (m_ownIdleSince.isValid() && !m_statusBeforeIdle.isEmpty())
+        presence.setLastUserInteraction(m_ownIdleSince);
     if (m_ownAvatarKnown) {
         presence.setVCardUpdateType(m_ownAvatarHash.isEmpty() ? QXmppPresence::VCardUpdateNoPhoto
                                                                : QXmppPresence::VCardUpdateValidPhoto);
@@ -1313,15 +1330,91 @@ void Backend::refreshPresence(const QString &bareJid) {
     // Several devices can be signed in at once; show the most available one.
     static const QStringList rank{"chat", "online", "dnd", "away", "xa", "offline"};
     QString best = "offline", statusText;
+    QDateTime idleSince;
     const auto presences = m_roster->getAllPresencesForBareJid(bareJid);
     for (const QXmppPresence &presence : presences) {
         const QString name = presenceName(presence);
         if (rank.indexOf(name) < rank.indexOf(best)) {
             best = name;
             statusText = presence.statusText();
+            // Since when they haven't touched that device (XEP-0319).
+            idleSince = presence.lastUserInteraction();
         }
     }
+    // Gone from their last device while we watched: that's when they were
+    // last seen.
+    const bool wasAround = m_contacts.contains(bareJid) && m_contacts.contact(bareJid).presence != "offline";
+    if (best == "offline" && wasAround && m_client->isAuthenticated())
+        m_lastSeen.insert(bareJid, QDateTime::currentDateTimeUtc());
+    if (idleSince.isValid())
+        m_idleSince.insert(bareJid, idleSince.toUTC());
+    else
+        m_idleSince.remove(bareJid);
     m_contacts.setPresence(bareJid, best, statusText);
+    if (bareJid == m_currentChat)
+        emit lastSeenChanged();
+}
+
+void Backend::requestLastActivity(const QString &bareJid) {
+    if (!m_client->isAuthenticated() || m_rooms.contains(bareJid) || m_askedLastActivity.contains(bareJid))
+        return;
+    m_askedLastActivity.insert(bareJid);
+    LastActivityIq iq;
+    iq.setTo(bareJid);
+    const QString account = m_jid;
+    m_client->sendIq(std::move(iq)).then(this, [this, account, bareJid](QXmppClient::IqResult &&result) {
+        if (account != m_jid)
+            return;
+        // Refused (no subscription, a server without it): just unknown.
+        const auto *element = std::get_if<QDomElement>(&result);
+        if (!element)
+            return;
+        const QDomElement query = element->firstChildElement(QStringLiteral("query"));
+        bool ok = false;
+        const qint64 seconds = query.attribute(QStringLiteral("seconds")).toLongLong(&ok);
+        // Zero is "here now", for a server that counts the open session.
+        if (!ok || seconds <= 0 || m_lastSeen.contains(bareJid))
+            return;
+        m_lastSeen.insert(bareJid, QDateTime::currentDateTimeUtc().addSecs(-seconds));
+        if (bareJid == m_currentChat)
+            emit lastSeenChanged();
+    });
+}
+
+QString Backend::currentChatLastSeen() const {
+    if (m_currentChat.isEmpty() || m_rooms.contains(m_currentChat))
+        return {};
+    return lastSeenText(m_lastSeen.value(m_currentChat), m_idleSince.value(m_currentChat),
+                        currentChatPresence() != "offline", QDateTime::currentDateTimeUtc(), dateFormat());
+}
+
+QString Backend::lastSeenText(const QDateTime &lastSeen, const QDateTime &idleSince, bool online,
+                              const QDateTime &now, const QString &dateFormat) {
+    const QDate today = now.toLocalTime().date();
+    auto timeOf = [](const QDateTime &stamp) {
+        return QLocale().toString(stamp.toLocalTime().time(), QLocale::ShortFormat);
+    };
+    if (online) {
+        // A minute or so is no news: everyone pauses.
+        if (!idleSince.isValid() || idleSince.secsTo(now) < 120)
+            return {};
+        const QDate day = idleSince.toLocalTime().date();
+        if (day == today)
+            return tr("idle since %1").arg(timeOf(idleSince));
+        if (day.daysTo(today) == 1)
+            return tr("idle since yesterday at %1").arg(timeOf(idleSince));
+        return tr("idle since %1 at %2").arg(formatDate(day, dateFormat), timeOf(idleSince));
+    }
+    if (!lastSeen.isValid())
+        return {};
+    if (lastSeen.secsTo(now) < 60)
+        return tr("last seen just now");
+    const QDate day = lastSeen.toLocalTime().date();
+    if (day == today)
+        return tr("last seen today at %1").arg(timeOf(lastSeen));
+    if (day.daysTo(today) == 1)
+        return tr("last seen yesterday at %1").arg(timeOf(lastSeen));
+    return tr("last seen on %1 at %2").arg(formatDate(day, dateFormat), timeOf(lastSeen));
 }
 
 QString Backend::bestResource(const QString &bareJid) const {
@@ -1639,9 +1732,12 @@ void Backend::openChat(const QString &jid) {
     markRead(bare);
     if (m_rooms.contains(bare))
         enterRoom(bare);
+    else if (currentChatPresence() == "offline" && !m_lastSeen.contains(bare))
+        requestLastActivity(bare);
     emit currentChatChanged();
     emit typingChanged();
     emit participantsChanged();
+    emit lastSeenChanged();
 }
 
 void Backend::closeChat() {
@@ -3533,6 +3629,7 @@ void Backend::setIdleLevel(int level) {
     // Gajim's auto away: available becomes away, then not available, and
     // comes back on its own; a status picked by hand is left alone.
     if (level == 0) {
+        m_ownIdleSince = {};
         if (!m_statusBeforeIdle.isEmpty()) {
             const QString previous = m_statusBeforeIdle;
             m_statusBeforeIdle.clear();
@@ -3544,6 +3641,9 @@ void Backend::setIdleLevel(int level) {
         if (m_status != "online" && m_status != "chat")
             return;
         m_statusBeforeIdle = m_status;
+        // Contacts' clients show "idle since" from this (XEP-0319): away
+        // began when the computer was last used, minutes before.
+        m_ownIdleSince = QDateTime::currentDateTimeUtc().addSecs(-qint64(awayMinutes()) * 60);
     }
     trace(QStringLiteral("idle: level %1").arg(level));
     applyStatus(level >= 2 ? "xa" : "away", false);

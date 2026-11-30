@@ -81,6 +81,10 @@ class Backend : public QObject {
     Q_PROPERTY(QString currentChatPresence READ currentChatPresence NOTIFY currentChatChanged)
     Q_PROPERTY(QString currentChatStatusText READ currentChatStatusText NOTIFY currentChatChanged)
     Q_PROPERTY(QString currentChatAvatar READ currentChatAvatar NOTIFY currentChatChanged)
+    // When the person was last around: "last seen today at 14:30" while
+    // offline (XEP-0012, or seen going here), "idle since 14:30" while away
+    // from their computer (XEP-0319); empty when unknown.
+    Q_PROPERTY(QString currentChatLastSeen READ currentChatLastSeen NOTIFY lastSeenChanged)
     // Our own picture, as a file URL for QML, or empty.
     Q_PROPERTY(QString ownAvatar READ ownAvatar NOTIFY ownAvatarChanged)
     // Our nickname, as our vCard has it; empty when we have none.
@@ -172,6 +176,10 @@ public:
     QString currentChatPresence() const;
     QString currentChatStatusText() const;
     QString currentChatAvatar() const;
+    QString currentChatLastSeen() const;
+    // The text for currentChatLastSeen, from what's known of a person.
+    static QString lastSeenText(const QDateTime &lastSeen, const QDateTime &idleSince, bool online,
+                                const QDateTime &now, const QString &dateFormat);
     QString ownAvatar() const;
     QString ownNickname() const { return m_ownNickname; }
     bool currentChatTyping() const { return m_typing.contains(m_currentChat); }
@@ -369,6 +377,7 @@ signals:
     void sendReadMarkersChanged();
     void historySyncChanged();
     void smileyPicturePicked(const QString &path);
+    void lastSeenChanged();
 
 private:
     struct Transfer {
@@ -432,6 +441,8 @@ private:
     void addInvitation(const QString &room, const QString &from, const QString &reason, const QString &password,
                        bool mediated);
     void refreshPresence(const QString &bareJid);
+    // Asks the server when an offline contact was last around (XEP-0012).
+    void requestLastActivity(const QString &bareJid);
     void syncRoster();
     void showContact(const QString &jid);
     // Puts a conversation in the sidebar with its newest line, or at the
@@ -518,6 +529,14 @@ private:
     QSet<QString> m_joiningRooms;
     QHash<QString, int> m_rejoinAttempts;
     QSet<QString> m_rejoinPending;
+    // Last seen: when a contact went offline, as seen or as the server
+    // says; and since when one online hasn't touched their computer.
+    QHash<QString, QDateTime> m_lastSeen;
+    QHash<QString, QDateTime> m_idleSince;
+    QSet<QString> m_askedLastActivity;
+    // Since when we're away from the computer, for our own presence
+    // (XEP-0319); invalid while we're here.
+    QDateTime m_ownIdleSince;
     QVariantList m_invitations;
 
     // Files through the server: uploads and downloads by history line.

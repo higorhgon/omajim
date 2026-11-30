@@ -634,6 +634,25 @@ private slots:
         QVERIFY(!backend.sendMessage("anyone?"));
     }
 
+    void lastSeenSaysWhenSomeoneWasAround() {
+        const QDateTime now = QDateTime(QDate(2026, 11, 30), QTime(15, 0)).toUTC();
+        const QString time = QLocale().toString(QTime(14, 30), QLocale::ShortFormat);
+        auto at = [](int daysAgo, int hour, int minute) {
+            return QDateTime(QDate(2026, 11, 30).addDays(-daysAgo), QTime(hour, minute)).toUTC();
+        };
+        QCOMPARE(Backend::lastSeenText(at(0, 14, 30), {}, false, now, "dd/MM/yyyy"), QString("last seen today at %1").arg(time));
+        QCOMPARE(Backend::lastSeenText(at(1, 14, 30), {}, false, now, "dd/MM/yyyy"), QString("last seen yesterday at %1").arg(time));
+        QCOMPARE(Backend::lastSeenText(at(5, 14, 30), {}, false, now, "dd/MM/yyyy"),
+                 QString("last seen on 25/11/2026 at %1").arg(time));
+        QCOMPARE(Backend::lastSeenText(now.addSecs(-20), {}, false, now, {}), QString("last seen just now"));
+        QVERIFY(Backend::lastSeenText({}, {}, false, now, {}).isEmpty());
+        // Online: only how long they've been away from the computer, and not
+        // for a short pause.
+        QCOMPARE(Backend::lastSeenText(at(3, 9, 0), at(0, 14, 30), true, now, {}), QString("idle since %1").arg(time));
+        QVERIFY(Backend::lastSeenText({}, now.addSecs(-60), true, now, {}).isEmpty());
+        QVERIFY(Backend::lastSeenText(at(0, 14, 30), {}, true, now, {}).isEmpty());
+    }
+
     void roomsComeBackAfterAnErrorButNotAfterAKick() {
         QTemporaryDir dir;
         FakeSecretStore secrets;

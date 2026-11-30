@@ -342,9 +342,10 @@ Rectangle {
                           ? (backend.currentChatStatusText !== "" ? backend.currentChatStatusText
                              : backend.currentChatPresence === "online" ? qsTr("Group chat") : qsTr("Not in the room"))
                           : backend.currentChatTyping ? qsTr("typing…")
-                          : backend.currentChatStatusText !== ""
-                          ? "%1 — %2".arg(win.presenceLabel(backend.currentChatPresence)).arg(backend.currentChatStatusText)
-                          : win.presenceLabel(backend.currentChatPresence)
+                          : [win.presenceLabel(backend.currentChatPresence),
+                             // "today", "yesterday" move on at midnight.
+                             (backend.today, translator.language, backend.currentChatLastSeen),
+                             backend.currentChatStatusText].filter(part => part !== "").join(" — ")
                     color: backend.currentChatTyping && !backend.currentChatIsRoom ? pane.ui.accent : pane.ui.muted
                     font.pixelSize: 12
                     elide: Text.ElideRight

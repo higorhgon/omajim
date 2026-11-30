@@ -68,6 +68,10 @@ janela: seus contatos à esquerda e a conversa à direita.
   mensagens mais recentes.
 - Avatares dos contatos (vCard, XEP-0054/0153), guardados em cache e
   baixados de novo só quando o contato troca de foto.
+- "Visto por último" no cabeçalho da conversa: quando o contato saiu
+  (visto aqui ou perguntado ao servidor, XEP-0012) e, se estiver online
+  mas longe do computador, desde quando (XEP-0319). No ausente automático,
+  o Omajim também avisa aos contatos desde quando você está fora.
 - Recibos de entrega (XEP-0184): um ✓ ao lado do horário quando o outro
   lado confirma que recebeu. E "digitando…" (XEP-0085) no cabeçalho da
   conversa; o Omajim só avisa que você está digitando para quem também
