@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Gera o .deb do Omajim para Debian 13 (trixie) e Ubuntu 24.04 (noble). É o
+# que o deb-repo roda, num container limpo da distro e como root, porque
+# instala as dependências de build com o apt.
+#
+#   packaging/deb/build --version   imprime a versão (1.1.4+r123.gabc1234)
+#   packaging/deb/build <saída>     compila e deixa o .deb em <saída>
+#
+# O Qt vai junto, em /opt/omajim, como no AppImage: o 6.4 do Ubuntu 24.04 não
+# compila a QXmpp atual. Vem o build oficial da Qt (aqtinstall) e a QXmpp
+# compilada contra ele; do sistema, só as bibliotecas de baixo (xcb, Wayland,
+# fontconfig...), que o dpkg-shlibdeps transforma em Depends.
+#
+# DEB_VERSION  versão completa do pacote; o deb-repo passa
+#              <versão>-1~<distro>. Sem ela, <versão>-1~local.
+# DEB_CACHE    onde guardar o Qt e a QXmpp entre uma execução e outra.
+set -euo pipefail
+shopt -s inherit_errexit
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+
+upstream_version() {
+	local base
+	base=$(sed -n 's/.*setApplicationVersion("\([^"]*\)").*/\1/p' "$ROOT/src/main.cpp")
+	printf '%s+r%s.g%s\n' "$base" \
+		"$(git -C "$ROOT" rev-list --count HEAD)" "$(git -C "$ROOT" rev-parse --short HEAD)"
+}
+
+if [[ ${1:-} == --version ]]; then
+	upstream_version
+	exit 0
+fi
+if [[ $# -ne 1 ]]; then
+	echo "uso: $0 --version | $0 <diretório de saída>" >&2
+	exit 1
+fi
+mkdir -p "$1"
+out=$(realpath "$1")
+version=${DEB_VERSION:-$(upstream_version)-1~local}
+cache=${DEB_CACHE:-/var/cache/omajim-deb}
+mkdir -p "$cache"
+
+qt_version=6.10.3
+qxmpp_version=v1.17.2
+prefix=/opt/omajim
+
+. /etc/os-release
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+# Além das ferramentas, as bibliotecas que os plugins do Qt ligam: o
+# dpkg-shlibdeps precisa delas instaladas para achar de que pacote vêm.
+apt-get install -y -qq --no-install-recommends \
+	build-essential g++-14 pkg-config git curl ca-certificates file \
+	cmake ninja-build python3 python3-venv dpkg-dev patchelf \
+	libgl-dev libegl-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+	libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0t64 \
+	libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+	libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+	libxcb-xinerama0 libxcb-xkb1 libx11-xcb1 libxcb-xfixes0 libxcb-sync1 \
+	libxcb-shm0 libxcb-render0 libxcb-glx0 libxcb-xinput0 libsm6 libice6 \
+	libwayland-cursor0 libwayland-egl1 libdrm2 libssl3t64 >/dev/null
+# O GCC 13 do Ubuntu 24.04 para com um erro interno compilando a QXmpp; o 14
+# é do próprio Ubuntu (e o padrão do Debian 13)
+export CC=gcc-14 CXX=g++-14
+
+# O Qt oficial exige só a glibc 2.28: o mesmo download serve às duas distros.
+# qtimageformats: WebP, que os smileys usam.
+qtdir=$cache/qt/$qt_version/gcc_64
+if [[ ! -e $qtdir/.done ]]; then
+	rm -rf "$cache/qt" "$cache/aqt"
+	python3 -m venv "$cache/aqt"
+	"$cache/aqt/bin/pip" install -q aqtinstall
+	"$cache/aqt/bin/aqt" install-qt -O "$cache/qt" linux desktop "$qt_version" linux_gcc_64 \
+		-m qtimageformats >/dev/null
+	rm -rf "$cache/aqt"
+	touch "$qtdir/.done"
+fi
+export PATH=$qtdir/bin:$PATH
+
+# A QXmpp compilada contra esse Qt, no formato que o qxmpp.pri espera de
+# QXMPP_ROOT (<raiz>/usr/include e <raiz>/usr/lib)
+qxmpp_root=$cache/qxmpp-$qxmpp_version-qt$qt_version-$ID-$VERSION_ID
+if [[ ! -e $qxmpp_root/.done ]]; then
+	rm -rf "$qxmpp_root"
+	src=$(mktemp -d)
+	git clone -q --depth 1 --branch "$qxmpp_version" https://invent.kde.org/libraries/qxmpp.git "$src"
+	cmake -S "$src" -B "$src/build" -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qtdir" \
+		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+		-DQT_VERSION_MAJOR=6 -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF \
+		-DBUILD_DOCUMENTATION=OFF -DBUILD_OMEMO=OFF >/dev/null
+	cmake --build "$src/build" >/dev/null
+	DESTDIR=$qxmpp_root cmake --install "$src/build" >/dev/null
+	rm -rf "$src"
+	touch "$qxmpp_root/.done"
+fi
+export QXMPP_ROOT=$qxmpp_root
+
+cd "$ROOT"
+rm -rf build
+mkdir build
+(
+	cd build
+	qmake6 "$ROOT/omajim.pro" QMAKE_CC="$CC" QMAKE_CXX="$CXX" QMAKE_LINK="$CXX"
+	make -j"$(nproc)" >/dev/null
+)
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+pkg=$stage/omajim
+opt=$pkg$prefix
+
+install -Dm755 build/omajim "$opt/bin/omajim"
+# O Qt acha plugins e QML pelo qt.conf ao lado do binário (o caminho real,
+# não o do link em /usr/bin)
+printf '[Paths]\nPrefix = ..\n' >"$opt/bin/qt.conf"
+mkdir -p "$pkg/usr/bin"
+ln -s "$prefix/bin/omajim" "$pkg/usr/bin/omajim"
+install -Dm644 pkgbuild/omajim.desktop "$pkg/usr/share/applications/omajim.desktop"
+install -Dm644 pkgbuild/omajim.svg "$pkg/usr/share/icons/hicolor/scalable/apps/omajim.svg"
+# A bandeja procura os ícones de status pelo nome no tema
+install -Dm644 -t "$pkg/usr/share/icons/hicolor/scalable/status" pkgbuild/icons/omajim-*status-*.svg
+install -Dm644 LICENSE "$pkg/usr/share/doc/omajim/copyright"
+for license in "$qtdir"/../../Licenses/*; do
+	[[ -e $license ]] && install -Dm644 "$license" "$pkg/usr/share/doc/omajim/Qt/$(basename "$license")"
+done
+
+# Plugins: as plataformas (X11, Wayland e o offscreen, que deixa conferir sem
+# tela), a integração de buffers do Wayland, que o plugin dele carrega ao
+# iniciar, e o TLS, por onde a QXmpp fala. Fora o libqtiff (liga a libtiff 5,
+# que não existe mais) e os drivers SQL além do SQLite do histórico.
+plugins=(
+	platforms/libqxcb.so platforms/libqwayland.so platforms/libqoffscreen.so
+	xcbglintegrations wayland-decoration-client wayland-graphics-integration-client
+	wayland-shell-integration platforminputcontexts imageformats iconengines
+	tls sqldrivers/libqsqlite.so networkinformation
+)
+for plugin in "${plugins[@]}"; do
+	mkdir -p "$(dirname "$opt/plugins/$plugin")"
+	cp -a "$qtdir/plugins/$plugin" "$opt/plugins/$plugin"
+done
+rm -f "$opt/plugins/imageformats/libqtiff.so"
+
+# QML: só os módulos importados. Dos estilos do Controls, só o Basic, que o
+# main.cpp escolhe.
+mkdir -p "$opt/qml"
+cp -a "$qtdir/qml/QtQml" "$qtdir/qml/QtCore" "$opt/qml/"
+mkdir -p "$opt/qml/QtQuick"
+for module in "$qtdir"/qml/QtQuick/*; do
+	case $(basename "$module") in
+	VirtualKeyboard | Scene2D | Scene3D | Particles | Timeline | Pdf | \
+		LocalStorage | NativeStyle | VectorImage | Effects) ;;
+	*) cp -a "$module" "$opt/qml/QtQuick/" ;;
+	esac
+done
+for style in Material Universal Imagine Fusion FluentWinUI3 macOS iOS Windows; do
+	rm -rf "$opt/qml/QtQuick/Controls/$style"
+done
+
+# Os ELF que vão no pacote, para fechar as bibliotecas e calcular os Depends
+elf_files() {
+	find "$opt" -type f \( -name '*.so*' -o -path "*/bin/*" \) -exec sh -c \
+		'for f; do file -b "$f" | grep -q "^ELF" && echo "$f"; done' _ {} +
+}
+
+# As bibliotecas do Qt e da QXmpp que esses arquivos ligam, direta ou
+# indiretamente, copiadas para lib/ até não faltar nenhuma
+mkdir -p "$opt/lib"
+while :; do
+	added=0
+	while read -r elf; do
+		while read -r lib; do
+			[[ -e $opt/lib/$lib ]] && continue
+			for dir in "$qtdir/lib" "$qxmpp_root/usr/lib"; do
+				if [[ -e $dir/$lib ]]; then
+					cp -L "$dir/$lib" "$opt/lib/$lib"
+					added=1
+					break
+				fi
+			done
+		done < <(readelf -d "$elf" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+	done < <(elf_files)
+	((added)) || break
+done
+# O binário e a QXmpp acham o resto em lib/; as bibliotecas do Qt e os
+# plugins já vêm com o caminho relativo certo ($ORIGIN)
+patchelf --set-rpath '$ORIGIN/../lib' "$opt/bin/omajim"
+for lib in "$opt"/lib/libQXmpp*; do
+	patchelf --set-rpath '$ORIGIN' "$lib"
+done
+
+# Nenhum ELF pode depender de algo que não esteja no pacote ou no sistema
+missing=0
+while read -r elf; do
+	if ldd "$elf" | grep -E "not found|$cache" >&2; then
+		echo "  ^ em $elf" >&2
+		missing=1
+	fi
+done < <(elf_files)
+((missing == 0)) || { echo "Bibliotecas fora do pacote" >&2; exit 1; }
+
+# Os Depends: as bibliotecas do sistema que esses arquivos ligam, com as
+# versões mínimas que o dpkg-shlibdeps tira dos símbolos
+shlibs=$(mktemp -d)
+mkdir "$shlibs/debian"
+printf 'Source: omajim\n\nPackage: omajim\nArchitecture: any\n' >"$shlibs/debian/control"
+mapfile -t elves < <(elf_files)
+# Os avisos (biblioteca ligada sem uso, $ORIGIN fora de um pacote) são do Qt
+# oficial, não daqui
+depends=$(cd "$shlibs" && dpkg-shlibdeps -O --ignore-missing-info -l"$opt/lib" "${elves[@]}" 2> >(grep -v -e 'warning:' -e '^ diversion by' >&2) |
+	sed -n 's/^shlibs:Depends=//p')
+rm -rf "$shlibs"
+# O plugin TLS abre a libssl com dlopen, que o dpkg-shlibdeps não vê
+depends="$depends, libssl3t64"
+
+mkdir -p "$pkg/DEBIAN"
+cat >"$pkg/DEBIAN/control" <<EOF
+Package: omajim
+Version: $version
+Architecture: amd64
+Maintainer: Higor Henrique <higorhgon@users.noreply.github.com>
+Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
+Depends: $depends
+Recommends: libsecret-tools, xdg-desktop-portal
+Section: net
+Priority: optional
+Homepage: https://github.com/higorhgon/omajim
+Description: Cliente XMPP com transferência de arquivos
+ Cliente XMPP em C++/Qt, com transferência de arquivos SI (a do Pidgin).
+ Traz o próprio Qt $qt_version em $prefix. A senha fica no chaveiro do
+ sistema pelo secret-tool (libsecret-tools).
+EOF
+
+file=$out/omajim_${version}_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$pkg" "$file" >/dev/null
+echo "$file"
