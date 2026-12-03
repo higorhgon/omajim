@@ -22,6 +22,8 @@ AppDialog {
         dateChoice.value = backend.dateFormat
         schemeChoice.value = theme.scheme
         updatesBox.checked = updater.enabled
+        if (tray.iconColor !== undefined)
+            trayColorChoice.value = tray.iconColor
         syncChoice.value = [30, 90, 365, -1].find(days => !backend.historyReaches(days)) ?? -1
     }
     onAccepted: {
@@ -34,6 +36,8 @@ AppDialog {
         backend.dateFormat = dateChoice.value
         if (updater.supported)
             updater.enabled = updatesBox.checked
+        if (tray.iconColor !== undefined)
+            tray.iconColor = trayColorChoice.value
         if (!theme.followsOmarchy)
             theme.scheme = schemeChoice.value
     }
@@ -205,6 +209,30 @@ AppDialog {
                 text: closeChoice.value === "tray" ? qsTr("Omajim stays connected; the tray icon brings it back.")
                     : closeChoice.value === "minimize" ? qsTr("Stays connected, minimized; only shows on a floating layout with a dock.")
                     : qsTr("Disconnects and closes Omajim.")
+                color: dialog.ui.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            // Linux trays only: on Windows and macOS the system draws it.
+            Section {
+                visible: tray.iconColor !== undefined
+                text: qsTr("Tray icon").toUpperCase()
+            }
+            AppSegmented {
+                id: trayColorChoice
+                visible: tray.iconColor !== undefined
+                Layout.fillWidth: true
+                options: [{label: qsTr("Automatic"), value: "auto"},
+                          {label: qsTr("White"), value: "white"},
+                          {label: qsTr("Dark"), value: "dark"}]
+            }
+            Label {
+                visible: tray.iconColor !== undefined
+                Layout.fillWidth: true
+                text: trayColorChoice.value === "auto"
+                    ? qsTr("Follows the panel's color, or the system theme's.")
+                    : qsTr("For when the automatic color doesn't show on your panel.")
                 color: dialog.ui.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap

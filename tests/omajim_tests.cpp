@@ -2715,6 +2715,31 @@ private slots:
         QVERIFY(!QDir(plugin).exists());
     }
 
+    void trayIconColorCanBePicked() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        const QString settings = dir.filePath("omajim.conf");
+        {
+            Tray tray(&backend, nullptr, false);
+            tray.setSettingsFile(settings);
+            QCOMPARE(tray.iconColor(), QString("auto"));
+            QCOMPARE(tray.iconName(), QString("omajim-status-offline"));
+            QSignalSpy newIcon(&tray, &Tray::NewIcon);
+            tray.setIconColor("dark");
+            QCOMPARE(tray.iconName(), QString("omajim-light-status-offline"));
+            QCOMPARE(newIcon.count(), 1);
+            tray.setIconColor("purple");
+            QCOMPARE(tray.iconColor(), QString("dark"));
+        }
+        // Kept for the next start.
+        Tray reopened(&backend, nullptr, false);
+        reopened.setSettingsFile(settings);
+        QCOMPARE(reopened.iconColor(), QString("dark"));
+        reopened.setIconColor("white");
+        QCOMPARE(reopened.iconName(), QString("omajim-status-offline"));
+    }
+
     void trayReadsTheXfcePanelsColor() {
         auto panel = [](const QByteArray &settings) {
             return QByteArray(R"(<?xml version="1.0" encoding="UTF-8"?>

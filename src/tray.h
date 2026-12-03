@@ -109,6 +109,9 @@ class Tray : public QObject {
     // For QML: whether a tray host shows the item, so closing the window
     // can hide it instead of quitting.
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
+    // The icon's color, from the preferences: auto (from the panel or the
+    // theme), white, or dark. Kept in omajim.conf.
+    Q_PROPERTY(QString iconColor READ iconColor WRITE setIconColor NOTIFY iconColorChanged)
 
 public:
     // Tests pass exportOnBus false, so nothing shows up in the real tray.
@@ -124,6 +127,10 @@ public:
     bool itemIsMenu() const { return false; }
     QDBusObjectPath menu() const { return QDBusObjectPath("/MenuBar"); }
     bool available() const { return m_available; }
+    QString iconColor() const { return m_iconColor; }
+    void setIconColor(const QString &color);
+    // Where the icon color is kept; read at once.
+    void setSettingsFile(const QString &file);
 
     // Whether an Xfce panel (its xfce4-panel.xml) is light: from its own
     // background color, or dark when dark mode is on; no answer when it
@@ -149,6 +156,7 @@ signals:
     Q_SCRIPTABLE void NewStatus(const QString &status);
     Q_SCRIPTABLE void NewMenu();
     void availableChanged();
+    void iconColorChanged();
     void toggleWindowRequested();
     void quitRequested();
     void statusRequested(const QString &status);
@@ -171,7 +179,10 @@ private:
     QString m_serviceName;
     QString m_lastState;
     bool m_available = false;
+    // What the panel or theme says; the icon follows it on auto.
     bool m_lightTheme = false;
+    QString m_iconColor = QStringLiteral("auto");
+    QString m_settingsFile;
     // The portal's color-scheme: 0 when the desktop doesn't say (Xfce).
     uint m_portalScheme = 0;
     QFileSystemWatcher m_themeFiles;

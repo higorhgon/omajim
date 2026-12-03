@@ -138,6 +138,7 @@ int main(int argc, char *argv[]) {
     using Tray = WidgetTray;
 #else
     Tray tray(accounts.current());
+    tray.setSettingsFile(QDir(config).filePath("omajim.conf"));
     // On Omarchy, the bar widget that stands in for the tray icon.
     OmarchyPlugin::install(OmarchyPlugin::defaultPaths());
 #endif

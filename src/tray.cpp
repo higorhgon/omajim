@@ -393,6 +393,27 @@ void Tray::setLightTheme(bool light) {
     if (light == m_lightTheme)
         return;
     m_lightTheme = light;
+    if (m_iconColor == "auto")
+        emit NewIcon();
+}
+
+void Tray::setSettingsFile(const QString &file) {
+    m_settingsFile = file;
+    const QString saved = QSettings(file, QSettings::IniFormat).value("tray/iconColor", "auto").toString();
+    if (saved != m_iconColor && QStringList{"auto", "white", "dark"}.contains(saved)) {
+        m_iconColor = saved;
+        emit iconColorChanged();
+        emit NewIcon();
+    }
+}
+
+void Tray::setIconColor(const QString &color) {
+    if (color == m_iconColor || !QStringList{"auto", "white", "dark"}.contains(color))
+        return;
+    m_iconColor = color;
+    if (!m_settingsFile.isEmpty())
+        QSettings(m_settingsFile, QSettings::IniFormat).setValue("tray/iconColor", color);
+    emit iconColorChanged();
     emit NewIcon();
 }
 
@@ -412,7 +433,8 @@ QString Tray::state() const {
 QString Tray::iconName() const {
     // Dark icons for a light theme. "light" goes before "-status-", so the
     // omajim.status bar widget still reads the state from the name.
-    if (m_lightTheme)
+    const bool darkIcon = m_iconColor == "dark" || (m_iconColor == "auto" && m_lightTheme);
+    if (darkIcon)
         return QStringLiteral("omajim-light-status-%1").arg(state());
     return QStringLiteral("omajim-status-%1").arg(state());
 }
