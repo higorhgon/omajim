@@ -256,6 +256,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     connect(m_muc, &QXmppMucManagerV2::removedFromRoom, this,
             [this](const QString &roomJid, QXmpp::Muc::LeaveReason reason, const std::optional<QXmpp::Muc::Destroy> &) {
                 const QString room = roomJid.toLower();
+                trace(QStringLiteral("muc: removed from %1, reason %2").arg(room).arg(int(reason)));
                 m_contacts.setPresence(room, "offline", {});
                 const QString name = m_contacts.nameOf(room);
                 switch (reason) {
@@ -266,6 +267,13 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
                 case QXmpp::Muc::LeaveReason::MembersOnly:
                     setError(tr("%1 is now for members only, and you aren't one.").arg(name));
                     break;
+                case QXmpp::Muc::LeaveReason::ConnectionLost:
+                    // Our stream went down: reconnecting enters every room.
+                    // But QXmpp says this too when the room stops answering
+                    // our self-ping (XEP-0410) while we're still connected.
+                    if (!m_client->isAuthenticated())
+                        break;
+                    [[fallthrough]];
                 case QXmpp::Muc::LeaveReason::ServiceShutdown:
                 case QXmpp::Muc::LeaveReason::Error:
                     // The service restarting, or the room no longer
@@ -2488,6 +2496,8 @@ void Backend::enterRoom(const QString &jid) {
             if (auto *error = std::get_if<QXmppError>(&result)) {
                 const auto stanzaError = error->value<QXmppStanza::Error>();
                 const auto condition = stanzaError ? stanzaError->condition() : QXmppStanza::Error::NoCondition;
+                trace(QStringLiteral("muc: joining %1 as %2 failed (%3): %4")
+                          .arg(jid, roomNickname(jid)).arg(int(condition)).arg(error->description));
                 // Our nickname taken (by someone else, or by a copy of us
                 // the room still holds): in with "nick_" for now, as Gajim.
                 if (condition == QXmppStanza::Error::Conflict && m_rooms.contains(jid)) {
@@ -2517,7 +2527,12 @@ void Backend::enterRoom(const QString &jid) {
                 else
                     scheduleRejoin(jid);
             } else {
+                trace("muc: joined " + jid + " as " + roomNickname(jid));
                 m_rejoinAttempts.remove(jid);
+                // In after all (a room that didn't exist yet, a service that
+                // came back): the error about it is old news.
+                if (m_errorText.startsWith(tr("Couldn't join %1: %2").arg(m_contacts.nameOf(jid), QString())))
+                    dismissError();
             }
             refreshRoom(jid);
         });
