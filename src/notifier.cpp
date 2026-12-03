@@ -29,6 +29,7 @@ Notifier::Notifier(QObject *parent) : QObject(parent) {
 }
 
 void Notifier::notify(const QString &key, const QString &title, const QString &body) {
+    emit notified();
     // A new message from the same person replaces their last notification
     // instead of stacking up.
     QDBusMessage call = QDBusMessage::createMethodCall(Service, Path, Service, "Notify");

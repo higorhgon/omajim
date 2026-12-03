@@ -2,6 +2,9 @@
 
 #include <QActionGroup>
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QSettings>
+#include <QStyleHints>
 
 #include "backend.h"
 #include "contactmodel.h"
@@ -35,7 +38,10 @@ WidgetTray::WidgetTray(Backend *backend, QObject *parent) : QObject(parent) {
     m_quit = m_menu.addAction(QString());
     connect(m_quit, &QAction::triggered, this, &WidgetTray::quitRequested);
 
-    m_icon.setIcon(QIcon(QStringLiteral(":/widgets/omajim.svg")));
+    if (auto *hints = QGuiApplication::styleHints())
+        connect(hints, &QStyleHints::colorSchemeChanged, this, &WidgetTray::detectLightTheme);
+    detectLightTheme();
+
     m_icon.setContextMenu(&m_menu);
     // Um clique (ou dois) no ícone mostra ou esconde a janela; o direito abre
     // o menu.
@@ -48,6 +54,80 @@ WidgetTray::WidgetTray(Backend *backend, QObject *parent) : QObject(parent) {
         m_icon.show();
         emit availableChanged();
     }
+}
+
+void WidgetTray::setSettingsFile(const QString &file) {
+    m_settingsFile = file;
+    const QString saved = QSettings(file, QSettings::IniFormat).value("tray/iconColor", "auto").toString();
+    if (saved != m_iconColor && QStringList{"auto", "white", "dark"}.contains(saved)) {
+        m_iconColor = saved;
+        emit iconColorChanged();
+        updateIcon();
+    }
+}
+
+void WidgetTray::setIconColor(const QString &color) {
+    if (color == m_iconColor || !QStringList{"auto", "white", "dark"}.contains(color))
+        return;
+    m_iconColor = color;
+    if (!m_settingsFile.isEmpty())
+        QSettings(m_settingsFile, QSettings::IniFormat).setValue("tray/iconColor", color);
+    emit iconColorChanged();
+    updateIcon();
+}
+
+void WidgetTray::detectLightTheme() {
+#ifdef Q_OS_WIN
+    // SystemUsesLightTheme controla a cor da barra de tarefas (onde fica a tray):
+    // 1 = barra clara (ícone escuro), 0 = barra escura (ícone branco).
+    QSettings personalize(
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        QSettings::NativeFormat);
+    setLightTheme(personalize.value(QStringLiteral("SystemUsesLightTheme"), 0).toInt() != 0);
+#else
+    auto *hints = QGuiApplication::styleHints();
+    setLightTheme(hints && hints->colorScheme() == Qt::ColorScheme::Light);
+#endif
+}
+
+void WidgetTray::setLightTheme(bool light) {
+    if (light == m_lightTheme)
+        return;
+    m_lightTheme = light;
+    if (m_iconColor == "auto")
+        updateIcon();
+}
+
+QString WidgetTray::state() const {
+    if (!m_backend)
+        return QStringLiteral("offline");
+    if (m_backend->contacts()->totalUnread() > 0)
+        return QStringLiteral("message-new");
+    const QString connection = m_backend->connectionState();
+    if (connection == "online")
+        return m_backend->status();
+    if (connection == "connecting")
+        return QStringLiteral("connecting");
+    if (m_backend->signedIn() && m_backend->status() != "offline" && !m_backend->errorText().isEmpty())
+        return QStringLiteral("error");
+    return QStringLiteral("offline");
+}
+
+QString WidgetTray::iconPath() const {
+    const bool darkIcon = m_iconColor == "dark" || (m_iconColor == "auto" && m_lightTheme);
+    if (darkIcon)
+        return QStringLiteral(":/widgets/icons/omajim-light-status-%1.svg").arg(state());
+    return QStringLiteral(":/widgets/icons/omajim-status-%1.svg").arg(state());
+}
+
+void WidgetTray::updateIcon() {
+    if (!m_backend)
+        return;
+    const QString path = iconPath();
+    if (path == m_lastIconPath)
+        return;
+    m_lastIconPath = path;
+    m_icon.setIcon(QIcon(path));
 }
 
 void WidgetTray::setBackend(Backend *backend) {
@@ -63,9 +143,16 @@ void WidgetTray::setBackend(Backend *backend) {
     refresh();
 }
 
-// Textos (o idioma pode ter mudado), o status marcado e a dica do ícone, que
-// faz o papel dos ícones de status do Linux.
+// Ícone de status/notificação, textos (o idioma pode ter mudado), o status
+// marcado e a dica do ícone.
 void WidgetTray::refresh() {
+#ifdef Q_OS_WIN
+    // O usuário pode trocar só o tema da barra de tarefas sem mudar o tema de
+    // aplicativos (que é o que dispara colorSchemeChanged).
+    detectLightTheme();
+#endif
+    updateIcon();
+
     QString tip = QStringLiteral("Omajim");
     if (m_backend->signedIn())
         tip += QStringLiteral(" — ") + statusLabel(m_backend->status());

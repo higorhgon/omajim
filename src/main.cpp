@@ -9,6 +9,12 @@
 #include <QDBusMessage>
 #include <QDBusVariant>
 #endif
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <QDir>
 #include <QTimer>
 #include <QFont>
@@ -62,6 +68,29 @@ static void adoptDesktopFont() {
     QFont font(name.left(space));
     font.setPointSizeF(size);
     QGuiApplication::setFont(font);
+}
+#endif
+
+#ifdef Q_OS_WIN
+// Pisca o botão da janela na barra de tarefas até ela voltar ao foco, como o
+// Pidgin faz via FlashWindowEx.
+static void flashTaskbar(QWindow *window, bool active) {
+    if (!window)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd)
+        return;
+    FLASHWINFO info{};
+    info.cbSize = sizeof(info);
+    info.hwnd = hwnd;
+    if (active) {
+        info.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+        info.uCount = 0;
+        info.dwTimeout = 0;
+    } else {
+        info.dwFlags = FLASHW_STOP;
+    }
+    FlashWindowEx(&info);
 }
 #endif
 
@@ -135,6 +164,7 @@ int main(int argc, char *argv[]) {
     accounts.start(GajimImport::settingsCandidates(), GajimImport::candidates());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     WidgetTray tray(accounts.current());
+    tray.setSettingsFile(QDir(config).filePath("omajim.conf"));
     notifier.setTrayIcon(tray.icon());
     using Tray = WidgetTray;
 #else
@@ -182,6 +212,16 @@ int main(int argc, char *argv[]) {
         return 1;
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+#ifdef Q_OS_WIN
+    QObject::connect(&notifier, &Notifier::notified, window, [window] {
+        if (window->isVisible() && !window->isActive())
+            flashTaskbar(window, true);
+    });
+    QObject::connect(window, &QWindow::activeChanged, window, [window] {
+        if (window->isActive())
+            flashTaskbar(window, false);
+    });
+#endif
     auto showWindow = [window] {
         window->show();
         window->raise();

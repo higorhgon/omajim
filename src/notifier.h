@@ -22,6 +22,7 @@ public:
 
 signals:
     void activated(const QString &key);
+    void notified();
 
 #ifdef Q_OS_LINUX
 private slots:
