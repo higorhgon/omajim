@@ -3,6 +3,7 @@
 #include <QDBusArgument>
 #include <QDBusObjectPath>
 #include <QDBusVariant>
+#include <QFileSystemWatcher>
 #include <QList>
 #include <QObject>
 #include <QVariantMap>
@@ -146,10 +147,17 @@ signals:
     void quitRequested();
     void statusRequested(const QString &status);
 
+private slots:
+    void onPortalSettingChanged(const QString &group, const QString &key, const QDBusVariant &value);
+
 private:
     void registerWithWatcher();
     void setAvailable(bool available);
     void refresh();
+    // Whether the desktop is in a light theme, where the white icons would
+    // vanish: from the portal, or from the Xfce or GTK theme's name.
+    void detectLightTheme();
+    void setLightTheme(bool light);
 
     Backend *m_backend = nullptr;
     QList<QMetaObject::Connection> m_watching;
@@ -157,4 +165,8 @@ private:
     QString m_serviceName;
     QString m_lastState;
     bool m_available = false;
+    bool m_lightTheme = false;
+    // The portal's color-scheme: 0 when the desktop doesn't say (Xfce).
+    uint m_portalScheme = 0;
+    QFileSystemWatcher m_themeFiles;
 };

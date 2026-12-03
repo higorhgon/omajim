@@ -7,12 +7,19 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QDir>
+#include <QFile>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QGuiApplication>
 
 #include "backend.h"
 #include "contactmodel.h"
 
 static const char *WatcherService = "org.kde.StatusNotifierWatcher";
+static const char *PortalService = "org.freedesktop.portal.Desktop";
+static const char *PortalPath = "/org/freedesktop/portal/desktop";
+static const char *PortalSettings = "org.freedesktop.portal.Settings";
 
 QDBusArgument &operator<<(QDBusArgument &argument, const DBusMenuLayoutItem &item) {
     argument.beginStructure();
@@ -231,6 +238,78 @@ Tray::Tray(Backend *backend, QObject *parent, bool exportOnBus)
     connect(watcher, &QDBusServiceWatcher::serviceRegistered, this, &Tray::registerWithWatcher);
     connect(watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] { setAvailable(false); });
     registerWithWatcher();
+
+    bus.connect(PortalService, PortalPath, PortalSettings, "SettingChanged", this,
+                SLOT(onPortalSettingChanged(QString, QString, QDBusVariant)));
+    QDBusMessage read = QDBusMessage::createMethodCall(PortalService, PortalPath, PortalSettings, "ReadOne");
+    read << QStringLiteral("org.freedesktop.appearance") << QStringLiteral("color-scheme");
+    auto *pending = new QDBusPendingCallWatcher(bus.asyncCall(read), this);
+    connect(pending, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *pending) {
+        pending->deleteLater();
+        const QDBusMessage reply = pending->reply();
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
+            m_portalScheme = reply.arguments().first().value<QDBusVariant>().variant().toUInt();
+        detectLightTheme();
+    });
+    connect(&m_themeFiles, &QFileSystemWatcher::fileChanged, this, &Tray::detectLightTheme);
+    detectLightTheme();
+}
+
+void Tray::onPortalSettingChanged(const QString &group, const QString &key, const QDBusVariant &value) {
+    if (group != "org.freedesktop.appearance" || key != "color-scheme")
+        return;
+    m_portalScheme = value.variant().toUInt();
+    detectLightTheme();
+}
+
+void Tray::detectLightTheme() {
+    // 1 is dark, 2 light. Xfce and older desktops leave it at 0, "no
+    // preference", even in a light theme.
+    if (m_portalScheme == 1 || m_portalScheme == 2) {
+        setLightTheme(m_portalScheme == 2);
+        return;
+    }
+    // Then the theme's name: Greybird, Adwaita and Mint-Y are light, their
+    // -dark (or -Darker) versions dark.
+    static const QRegularExpression dark(QStringLiteral("dark"), QRegularExpression::CaseInsensitiveOption);
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    // Xfce keeps its theme in xfconf, which rewrites the file on change.
+    const QString xsettings = config + "/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml";
+    const QString gtk = config + "/gtk-3.0/settings.ini";
+    for (const QString &file : {xsettings, gtk}) {
+        if (QFile::exists(file) && !m_themeFiles.files().contains(file))
+            m_themeFiles.addPath(file);
+    }
+    QFile xfconf(xsettings);
+    if (xfconf.open(QIODevice::ReadOnly)) {
+        static const QRegularExpression themeName(
+            QStringLiteral("<property name=\"ThemeName\" type=\"string\" value=\"([^\"]*)\""));
+        const auto match = themeName.match(QString::fromUtf8(xfconf.readAll()));
+        if (match.hasMatch()) {
+            setLightTheme(!match.captured(1).contains(dark));
+            return;
+        }
+    }
+    if (QFile::exists(gtk)) {
+        QSettings settings(gtk, QSettings::IniFormat);
+        settings.beginGroup("Settings");
+        const QString name = settings.value("gtk-theme-name").toString();
+        const bool preferDark = settings.value("gtk-application-prefer-dark-theme").toString() == "1" ||
+                                settings.value("gtk-application-prefer-dark-theme").toBool();
+        if (!name.isEmpty() || preferDark) {
+            setLightTheme(!preferDark && !name.contains(dark));
+            return;
+        }
+    }
+    // Nothing to go by: white, for the dark bars most desktops have.
+    setLightTheme(false);
+}
+
+void Tray::setLightTheme(bool light) {
+    if (light == m_lightTheme)
+        return;
+    m_lightTheme = light;
+    emit NewIcon();
 }
 
 QString Tray::state() const {
@@ -247,7 +326,11 @@ QString Tray::state() const {
 }
 
 QString Tray::iconName() const {
-    return QStringLiteral("omajim-status-%1-symbolic").arg(state());
+    // Dark icons for a light theme. "light" goes before "-status-", so the
+    // omajim.status bar widget still reads the state from the name.
+    if (m_lightTheme)
+        return QStringLiteral("omajim-light-status-%1").arg(state());
+    return QStringLiteral("omajim-status-%1").arg(state());
 }
 
 QString Tray::iconThemePath() const {

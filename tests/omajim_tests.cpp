@@ -2622,7 +2622,7 @@ private slots:
         FakeSecretStore secrets;
         Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
         Tray tray(&backend, nullptr, false);
-        QCOMPARE(tray.iconName(), QString("omajim-status-offline-symbolic"));
+        QCOMPARE(tray.iconName(), QString("omajim-status-offline"));
 
         QSignalSpy newIcon(&tray, &Tray::NewIcon);
         backend.contacts()->upsert("bob@example.org", "Bob");

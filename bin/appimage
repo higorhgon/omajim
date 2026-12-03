@@ -34,7 +34,7 @@ build_appimage() {
     install -Dm755 build/omajim AppDir/usr/bin/omajim
     install -Dm644 pkgbuild/omajim.desktop AppDir/usr/share/applications/omajim.desktop
     install -Dm644 pkgbuild/omajim.svg AppDir/usr/share/icons/hicolor/scalable/apps/omajim.svg
-    install -Dm644 -t AppDir/usr/share/icons/hicolor/scalable/status pkgbuild/icons/omajim-status-*-symbolic.svg
+    install -Dm644 -t AppDir/usr/share/icons/hicolor/scalable/status pkgbuild/icons/omajim-*status-*.svg
     install -Dm644 LICENSE AppDir/usr/share/licenses/omajim/LICENSE
 
     qmake_bin="$(command -v qmake6 || command -v qmake)"
