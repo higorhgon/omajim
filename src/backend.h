@@ -462,6 +462,8 @@ private:
     void refreshPresence(const QString &bareJid);
     // Asks the server when an offline contact was last around (XEP-0012).
     void requestLastActivity(const QString &bareJid);
+    void loadSeen(const QString &jid);
+    void noteSeen(const QString &jid);
     void syncRoster();
     void showContact(const QString &jid);
     // Puts a conversation in the sidebar with its newest line, or at the

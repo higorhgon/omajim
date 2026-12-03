@@ -51,6 +51,7 @@
 #include "avatarstore.h"
 #include "backend.h"
 #include "contactmodel.h"
+#include <QTimeZone>
 #include "emojicatalog.h"
 #include "filepicker.h"
 #include "files.h"
@@ -2437,7 +2438,9 @@ private slots:
         // Not browsing: only the open conversation.
         QCOMPARE(model.rowCount(), 1);
 
-        // Browsing: rooms, then the groups in order, then people without one.
+        // Browsing: rooms, then the groups in order, then people without one
+        // (offline here, so shown as asked).
+        model.setShowOffline(true);
         model.setBrowsing(true);
         QStringList order;
         for (int row = 0; row < model.rowCount(); ++row)
@@ -2755,6 +2758,54 @@ private slots:
         QDir(plugin).removeRecursively();
         OmarchyPlugin::install(paths, false);
         QVERIFY(!QDir(plugin).exists());
+    }
+
+    void rosterHidesOfflineAndLongGonePeople() {
+        ContactModel model;
+        const QDateTime now = QDateTime(QDate(2026, 12, 3), QTime(12, 0), QTimeZone::UTC);
+        model.setNow(now);
+        model.upsert("ana@x", "Ana");
+        model.upsert("bia@x", "Bia");
+        model.upsert("old@x", "Old");
+        model.upsertRoom("room@conf.x", "Room");
+        model.setSeen("ana@x", now);
+        model.setSeen("bia@x", now.addDays(-3));
+        // Disabled on the server: never around since.
+        model.setSeen("old@x", now.addDays(-45));
+        model.setPresence("ana@x", "online", {});
+        model.setBrowsing(true);
+        auto rows = [&] {
+            QStringList list;
+            for (int i = 0; i < model.rowCount(); ++i)
+                list << model.jidAt(i);
+            list.sort();
+            return list;
+        };
+        // Off by default, as Pidgin: only who's around, and rooms.
+        QVERIFY(!model.showOffline());
+        QCOMPARE(rows(), (QStringList{"ana@x", "room@conf.x"}));
+        // Shown offline, the long gone still stay out, from a search too.
+        model.setShowOffline(true);
+        QCOMPARE(rows(), (QStringList{"ana@x", "bia@x", "room@conf.x"}));
+        model.setFilter("old");
+        QCOMPARE(model.rowCount(), 0);
+        model.setFilter({});
+        // Back online, or a conversation with them open, brings them back.
+        model.setPresence("old@x", "away", {});
+        QVERIFY(rows().contains("old@x"));
+        model.setPresence("old@x", "offline", {});
+        QVERIFY(!rows().contains("old@x"));
+        model.setOpen("old@x", true);
+        model.setBrowsing(false);
+        QVERIFY(rows().contains("old@x"));
+        // A message they sent lately counts as being around.
+        model.upsert("talk@x", "Talk");
+        model.setSeen("talk@x", now.addDays(-60));
+        model.setActivity("talk@x", now.addDays(-2), "oi", false);
+        model.setOpen("talk@x", false);
+        QVERIFY(!model.isInactive(model.contact("talk@x")));
+        model.setSeen("talk@x", now.addDays(-50));
+        QVERIFY(!model.isInactive(model.contact("talk@x")));
     }
 
     void trayIconColorCanBePicked() {

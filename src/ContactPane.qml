@@ -376,6 +376,18 @@ Rectangle {
             ToolTip.text: qsTr("Ctrl+Shift+K switches")
             HoverHandler { id: switchHover }
         }
+        // The whole roster hides who's offline unless asked, as Pidgin does.
+        AppCheckBox {
+            visible: backend.showAllContacts && !pane.searching && !backend.sidebarCollapsed
+            Layout.leftMargin: 6
+            Layout.topMargin: -4
+            Layout.bottomMargin: -6
+            text: qsTr("Show offline")
+            font.pixelSize: 12
+            focusPolicy: Qt.NoFocus
+            checked: backend.contacts.showOffline
+            onToggled: backend.contacts.showOffline = checked
+        }
 
         Repeater {
             model: backend.subscriptionRequests
@@ -613,6 +625,7 @@ Rectangle {
                 color: pane.ui.muted
                 text: /^[^@\s]+@[^@\s]+$/.test(search.text.trim()) ? qsTr("Enter starts a conversation with %1.").arg(search.text.trim())
                     : search.text !== "" ? qsTr("No contact matches “%1”.").arg(search.text)
+                    : backend.showAllContacts && !backend.contacts.showOffline ? qsTr("Nobody is online right now.")
                     : backend.showAllContacts ? qsTr("No contacts yet. Ctrl+N adds one.")
                     : qsTr("No open conversations. Search for a contact to start one (Ctrl+K).")
             }

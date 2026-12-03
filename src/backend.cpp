@@ -173,6 +173,10 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     m_jid = m_settings.value("account/jid").toString();
     m_enabled = !m_settings.value("disabled/" + m_jid).toBool();
     m_contacts.setBrowsing(m_settings.value("ui/showAllContacts", false).toBool());
+    // Off at first, as Pidgin's Show Offline Buddies.
+    m_contacts.setShowOffline(m_settings.value("ui/showOffline", false).toBool());
+    connect(&m_contacts, &ContactModel::showOfflineChanged, this,
+            [this] { m_settings.setValue("ui/showOffline", m_contacts.showOffline()); });
     m_sidebarCollapsed = m_settings.value("ui/sidebarCollapsed", false).toBool();
     m_status = m_settings.value("account/status", "online").toString();
 
@@ -1078,6 +1082,7 @@ void Backend::openHistory() {
         m_contacts.upsert(row.jid, row.name);
         m_contacts.setGroups(row.jid, row.groups);
         m_contacts.setAvatar(row.jid, m_avatars->pathFor(row.jid));
+        loadSeen(row.jid);
     }
     trace(QStringLiteral("roster: %1 contacts from the cache").arg(cached.size()));
 
@@ -1138,6 +1143,7 @@ void Backend::showContact(const QString &jid) {
     const auto entry = m_roster->getRosterEntry(jid);
     m_contacts.upsert(jid, entry.name());
     m_contacts.setGroups(jid, entry.groups().values());
+    loadSeen(jid);
     if (m_avatars)
         m_contacts.setAvatar(jid, m_avatars->pathFor(jid));
 }
@@ -1363,6 +1369,8 @@ void Backend::refreshPresence(const QString &bareJid) {
     const bool wasAround = m_contacts.contains(bareJid) && m_contacts.contact(bareJid).presence != "offline";
     if (best == "offline" && wasAround && m_client->isAuthenticated())
         m_lastSeen.insert(bareJid, QDateTime::currentDateTimeUtc());
+    if (best != "offline" || wasAround)
+        noteSeen(bareJid);
     if (idleSince.isValid())
         m_idleSince.insert(bareJid, idleSince.toUTC());
     else
@@ -1370,6 +1378,31 @@ void Backend::refreshPresence(const QString &bareJid) {
     m_contacts.setPresence(bareJid, best, statusText);
     if (bareJid == m_currentChat)
         emit lastSeenChanged();
+}
+
+// When a contact was last around, kept across starts so an account that
+// never comes back (disabled on the server, which tells no one) drops out
+// of the list after ContactModel::InactiveDays. One met for the first time
+// counts from now.
+void Backend::loadSeen(const QString &jid) {
+    const QString key = "seen/" + m_jid + "/" + jid;
+    QDateTime seen = m_settings.value(key).toDateTime();
+    if (!seen.isValid()) {
+        seen = QDateTime::currentDateTimeUtc();
+        m_settings.setValue(key, seen);
+    }
+    m_contacts.setSeen(jid, seen);
+}
+
+void Backend::noteSeen(const QString &jid) {
+    if (m_jid.isEmpty())
+        return;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const QString key = "seen/" + m_jid + "/" + jid;
+    // A few writes a day at most, however often their status changes.
+    if (m_settings.value(key).toDateTime().addSecs(6 * 3600) < now)
+        m_settings.setValue(key, now);
+    m_contacts.setSeen(jid, now);
 }
 
 void Backend::requestLastActivity(const QString &bareJid) {

@@ -29,6 +29,8 @@ struct Contact {
     // Text left in its message field, in one line, shown in place of the
     // newest line while the conversation isn't the open one.
     QString draft;
+    // The last time Omajim saw them around, or first met them in the roster.
+    QDateTime seen;
 };
 
 // The sidebar. Without a search it lists the open conversations, newest
@@ -42,6 +44,11 @@ class ContactModel : public QAbstractListModel {
     // Browsing (the search field focused, nothing typed): every contact and
     // room, in sections by group, as Gajim's roster.
     Q_PROPERTY(bool browsing READ browsing WRITE setBrowsing NOTIFY browsingChanged)
+    // While browsing, whether people who are offline show too, as Pidgin's
+    // Show Offline Buddies; off by default. People not seen for
+    // InactiveDays (an account the server disabled never comes back) never
+    // show, in the roster or a search; an open conversation always does.
+    Q_PROPERTY(bool showOffline READ showOffline WRITE setShowOffline NOTIFY showOfflineChanged)
 
 public:
     enum Role { JidRole = Qt::UserRole + 1, NameRole, PresenceRole, StatusTextRole, UnreadRole, AvatarRole, IsRoomRole, AliasRole, RosterNameRole,
@@ -58,6 +65,15 @@ public:
     bool browsing() const { return m_browsing; }
     void setBrowsing(bool browsing);
     int totalUnread() const;
+    bool showOffline() const { return m_showOffline; }
+    void setShowOffline(bool show);
+    static constexpr int InactiveDays = 30;
+    // When they were last around (or first known); only moves forward.
+    void setSeen(const QString &jid, const QDateTime &seen);
+    // Gone for InactiveDays, and not in an open conversation.
+    bool isInactive(const Contact &contact) const;
+    // For tests: the time "now" is.
+    void setNow(const QDateTime &now) { m_now = now; rebuild(); }
 
     void upsert(const QString &jid, const QString &name);
     void upsertRoom(const QString &jid, const QString &name);
@@ -100,6 +116,7 @@ public:
 signals:
     void filterChanged();
     void browsingChanged();
+    void showOfflineChanged();
     void countChanged();
     void totalUnreadChanged();
     void contactChanged(const QString &jid);
@@ -115,4 +132,6 @@ private:
     QStringList m_rows;
     QString m_filter;
     bool m_browsing = false;
+    bool m_showOffline = false;
+    QDateTime m_now;
 };

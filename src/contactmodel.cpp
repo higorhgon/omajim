@@ -171,6 +171,35 @@ QString ContactModel::nameOf(const QString &jid) const {
     return contact.alias.isEmpty() ? displayName(jid, contact.name) : contact.alias;
 }
 
+void ContactModel::setShowOffline(bool show) {
+    if (show == m_showOffline)
+        return;
+    m_showOffline = show;
+    emit showOfflineChanged();
+    rebuild();
+}
+
+void ContactModel::setSeen(const QString &jid, const QDateTime &seen) {
+    auto it = m_contacts.find(jid);
+    if (it == m_contacts.end() || !seen.isValid() || (it->seen.isValid() && it->seen >= seen))
+        return;
+    const bool wasInactive = isInactive(*it);
+    it->seen = seen;
+    if (wasInactive != isInactive(*it))
+        rebuild();
+}
+
+bool ContactModel::isInactive(const Contact &contact) const {
+    if (contact.isRoom || contact.open || contact.presence != "offline" || !contact.seen.isValid())
+        return false;
+    // A message counts as being around too.
+    QDateTime last = contact.seen;
+    if (contact.lastActivity.isValid() && contact.lastActivity > last)
+        last = contact.lastActivity;
+    const QDateTime now = m_now.isValid() ? m_now : QDateTime::currentDateTimeUtc();
+    return last.addDays(InactiveDays) < now;
+}
+
 void ContactModel::setBrowsing(bool browsing) {
     if (browsing == m_browsing)
         return;
@@ -306,8 +335,11 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
     QHash<QString, int> scores;
     const QString needle = filter.trimmed();
     for (const Contact &contact : std::as_const(m_contacts)) {
+        if (isInactive(contact))
+            continue;
         if (needle.isEmpty()) {
-            if (contact.open || browsing)
+            const bool hiddenOffline = !m_showOffline && !contact.isRoom && contact.presence == "offline";
+            if (browsing ? !hiddenOffline : contact.open)
                 rows << contact.jid;
             continue;
         }
