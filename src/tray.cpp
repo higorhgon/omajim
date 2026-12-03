@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QXmlStreamReader>
 #include <QGuiApplication>
 
 #include "backend.h"
@@ -262,7 +263,91 @@ void Tray::onPortalSettingChanged(const QString &group, const QString &key, cons
     detectLightTheme();
 }
 
+std::optional<bool> Tray::xfcePanelIsLight(const QByteArray &xml) {
+    // <property name="panel-1"> holds each panel's settings: dark-mode
+    // (bool), and background-style 1 with background-rgba, four doubles,
+    // for a color of its own. The first panel that says, wins.
+    QXmlStreamReader reader(xml);
+    QString panel, list;
+    struct Panel {
+        std::optional<bool> darkMode;
+        bool ownColor = false;
+        QList<double> rgba;
+    };
+    QMap<QString, Panel> panels;
+    QStringList order;
+    // Said once for every panel, before them.
+    std::optional<bool> everyPanelDark;
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (reader.isStartElement() && reader.name() == u"property") {
+            const QString name = reader.attributes().value("name").toString();
+            const QString value = reader.attributes().value("value").toString();
+            if (name.startsWith("panel-")) {
+                panel = name;
+                if (!order.contains(name))
+                    order << name;
+            } else if (name == "dark-mode") {
+                if (panel.isEmpty())
+                    everyPanelDark = value == "true";
+                else
+                    panels[panel].darkMode = value == "true";
+            } else if (!panel.isEmpty() && name == "background-style") {
+                panels[panel].ownColor = value == "1";
+            } else if (!panel.isEmpty() && name == "background-rgba") {
+                list = panel;
+            }
+        } else if (reader.isStartElement() && reader.name() == u"value" && !list.isEmpty()) {
+            panels[list].rgba << reader.attributes().value("value").toDouble();
+        } else if (reader.isEndElement() && reader.name() == u"property" && !list.isEmpty()) {
+            list.clear();
+        }
+    }
+    for (const QString &name : std::as_const(order)) {
+        const Panel &p = panels[name];
+        if (p.ownColor && p.rgba.size() >= 3) {
+            const double luminance = .2126 * p.rgba[0] + .7152 * p.rgba[1] + .0722 * p.rgba[2];
+            return luminance > .5;
+        }
+        // Dark mode off means following the theme, not a light panel.
+        if (p.darkMode.value_or(false))
+            return false;
+    }
+    if (everyPanelDark.value_or(false))
+        return false;
+    return std::nullopt;
+}
+
 void Tray::detectLightTheme() {
+    // The icon sits on the panel, whose color can differ from the theme's:
+    // Xubuntu's panel is dark under the light Greybird. Xfce says it.
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const QString panelFile = "/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml";
+    QStringList panelFiles{config + panelFile};
+    // What the user's file doesn't say comes from the distribution's
+    // defaults, as xfconf does it.
+    for (const QString &dir : qEnvironmentVariable("XDG_CONFIG_DIRS", "/etc/xdg").split(':', Qt::SkipEmptyParts))
+        panelFiles << dir + panelFile;
+    if (QFile::exists(panelFiles.first()) && !m_themeFiles.files().contains(panelFiles.first()))
+        m_themeFiles.addPath(panelFiles.first());
+    bool xfce = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("XFCE", Qt::CaseInsensitive);
+    for (const QString &path : std::as_const(panelFiles)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        xfce = true;
+        if (const auto light = xfcePanelIsLight(file.readAll())) {
+            setLightTheme(*light);
+            return;
+        }
+    }
+    // A panel that follows the theme is dark in most of Xfce's, light ones
+    // included: Greybird, Xubuntu's, and Arc draw it dark. White, then.
+    if (xfce) {
+        setLightTheme(false);
+        return;
+    }
+
     // 1 is dark, 2 light. Xfce and older desktops leave it at 0, "no
     // preference", even in a light theme.
     if (m_portalScheme == 1 || m_portalScheme == 2) {
@@ -272,7 +357,6 @@ void Tray::detectLightTheme() {
     // Then the theme's name: Greybird, Adwaita and Mint-Y are light, their
     // -dark (or -Darker) versions dark.
     static const QRegularExpression dark(QStringLiteral("dark"), QRegularExpression::CaseInsensitiveOption);
-    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     // Xfce keeps its theme in xfconf, which rewrites the file on change.
     const QString xsettings = config + "/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml";
     const QString gtk = config + "/gtk-3.0/settings.ini";

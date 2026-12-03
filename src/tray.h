@@ -4,6 +4,7 @@
 #include <QDBusObjectPath>
 #include <QDBusVariant>
 #include <QFileSystemWatcher>
+#include <optional>
 #include <QList>
 #include <QObject>
 #include <QVariantMap>
@@ -123,6 +124,11 @@ public:
     bool itemIsMenu() const { return false; }
     QDBusObjectPath menu() const { return QDBusObjectPath("/MenuBar"); }
     bool available() const { return m_available; }
+
+    // Whether an Xfce panel (its xfce4-panel.xml) is light: from its own
+    // background color, or dark when dark mode is on; no answer when it
+    // follows the theme.
+    static std::optional<bool> xfcePanelIsLight(const QByteArray &xml);
 
     // What the icon shows: the status, connecting, error, or message-new.
     QString state() const;

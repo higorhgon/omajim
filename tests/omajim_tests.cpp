@@ -2715,6 +2715,46 @@ private slots:
         QVERIFY(!QDir(plugin).exists());
     }
 
+    void trayReadsTheXfcePanelsColor() {
+        auto panel = [](const QByteArray &settings) {
+            return QByteArray(R"(<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-panel" version="1.0">
+  <property name="panels" type="array">
+    <value type="int" value="1"/>
+    <property name="panel-1" type="empty">
+      <property name="position" type="string" value="p=6;x=0;y=0"/>
+)") + settings + R"(
+    </property>
+  </property>
+</channel>)";
+        };
+        // Xubuntu: a dark panel under the light Greybird.
+        QCOMPARE(Tray::xfcePanelIsLight(panel(R"(<property name="dark-mode" type="bool" value="true"/>)")), false);
+        // Off only means following the theme.
+        QVERIFY(!Tray::xfcePanelIsLight(panel(R"(<property name="dark-mode" type="bool" value="false"/>)")).has_value());
+        // A color of its own wins over dark mode.
+        QCOMPARE(Tray::xfcePanelIsLight(panel(R"(<property name="dark-mode" type="bool" value="true"/>
+      <property name="background-style" type="uint" value="1"/>
+      <property name="background-rgba" type="array">
+        <value type="double" value="0.95"/><value type="double" value="0.95"/>
+        <value type="double" value="0.95"/><value type="double" value="1"/>
+      </property>)")), true);
+        // Following the theme: no answer (white, on Xfce).
+        QVERIFY(!Tray::xfcePanelIsLight(panel({})).has_value());
+        // As on the colleague's Xubuntu: dark mode off, the theme's background.
+        QVERIFY(!Tray::xfcePanelIsLight(R"(<channel name="xfce4-panel"><property name="panels" type="array">
+  <property name="dark-mode" type="bool" value="false"/>
+  <property name="panel-1" type="empty"><property name="background-style" type="uint" value="0"/></property>
+  <property name="panel-2" type="empty"><property name="background-style" type="uint" value="0"/></property>
+</property></channel>)").has_value());
+        // Dark mode said once for every panel.
+        QCOMPARE(Tray::xfcePanelIsLight(R"(<channel name="xfce4-panel"><property name="panels" type="array">
+  <property name="dark-mode" type="bool" value="true"/>
+  <property name="panel-1" type="empty"><property name="size" type="uint" value="24"/></property>
+</property></channel>)"), false);
+        QVERIFY(!Tray::xfcePanelIsLight("not xml").has_value());
+    }
+
     void trayMenuSetsTheStatus() {
         QTemporaryDir dir;
         FakeSecretStore secrets;
