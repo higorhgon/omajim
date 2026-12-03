@@ -18,7 +18,10 @@ Item {
     function submit() {
         if (!signInButton.enabled)
             return
-        backend.signIn(jidField.text, passwordField.text, serverField.text, rememberBox.checked)
+        // Only the password asked for: the account's own address and server,
+        // whatever the hidden fields hold.
+        backend.signIn(passwordOnly ? backend.jid : jidField.text, passwordField.text,
+                       passwordOnly ? backend.host : serverField.text, rememberBox.checked)
         passwordField.text = ""
         // As the account had it; a new one keeps it.
         rememberBox.checked = backend.jid === "" || backend.savePassword
@@ -40,6 +43,9 @@ Item {
     }
 
     onVisibleChanged: if (visible) fill()
+    // Shown from the start (Omajim opening on an account without its saved
+    // password), it never becomes visible, so it fills itself here too.
+    Component.onCompleted: if (visible) fill()
     Connections {
         target: backend
         function onSignedInChanged() { if (view.visible) view.fill() }
@@ -139,7 +145,7 @@ Item {
                     id: signInButton
                     primary: true
                     text: qsTr("Sign in")
-                    enabled: jidField.text.indexOf("@") > 0 && passwordField.text !== ""
+                    enabled: (view.passwordOnly || jidField.text.indexOf("@") > 0) && passwordField.text !== ""
                     onClicked: view.submit()
                 }
             }
