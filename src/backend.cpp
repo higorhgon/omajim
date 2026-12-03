@@ -3164,26 +3164,42 @@ bool Backend::openUri(const QString &text) {
     }
     if (m_jid.isEmpty())
         return false;
-    const std::any query = uri->query();
-    if (const auto *join = std::any_cast<QXmpp::Uri::Join>(&query)) {
+    // The action after "?" and its key=value pairs, read from the text: on
+    // macOS, std::any_cast on QXmppUri::query() fails across the QXmpp
+    // library (libc++ tells types apart by the address of a symbol each
+    // library has its own copy of), and every link opened as a plain chat.
+    const QString trimmed = text.trimmed();
+    const qsizetype mark = trimmed.indexOf('?');
+    QString action;
+    QHash<QString, QString> params;
+    if (mark >= 0) {
+        const QStringList parts = trimmed.mid(mark + 1).split(';');
+        action = parts.first().toLower();
+        for (qsizetype i = 1; i < parts.size(); ++i) {
+            const qsizetype equals = parts.at(i).indexOf('=');
+            if (equals > 0)
+                params.insert(parts.at(i).left(equals).toLower(),
+                              QUrl::fromPercentEncoding(parts.at(i).mid(equals + 1).toUtf8()));
+        }
+    }
+    if (action == "join") {
         if (m_rooms.contains(jid))
             openChat(jid);
         else
-            emit joinRoomRequested(jid, join->password);
+            emit joinRoomRequested(jid, params.value("password"));
         return true;
     }
-    const auto *roster = std::any_cast<QXmpp::Uri::Roster>(&query);
-    if (roster || std::any_cast<QXmpp::Uri::Subscribe>(&query)) {
+    if (action == "roster" || action == "subscribe") {
         if (m_knownContacts.contains(jid))
             openChat(jid);
         else
-            emit addContactRequested(jid, roster ? roster->name : QString());
+            emit addContactRequested(jid, action == "roster" ? params.value("name") : QString());
         return true;
     }
-    if (const auto *message = std::any_cast<QXmpp::Uri::Message>(&query)) {
+    if (action == "message") {
         openChat(jid);
-        if (!message->body.isEmpty())
-            emit composeRequested(message->body);
+        if (!params.value("body").isEmpty())
+            emit composeRequested(params.value("body"));
         return true;
     }
     // Just an address: a room or a person we know, or else the server says
