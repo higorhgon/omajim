@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 
 // The sidebar: a search field, requests and invitations waiting for an
 // answer, then rooms and people. Collapsed, as in ZapFast, only the open
@@ -17,6 +18,27 @@ Rectangle {
     // conversations show.
     readonly property bool searching: search.text.trim() !== ""
     color: ui.glassPanel
+
+    // The roster's groups folded away, kept in omajim.conf across starts.
+    Settings {
+        id: groupState
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/omajim/omajim.conf"
+        category: "contactList"
+        // As JSON: an INI list of one comes back as a plain string.
+        property string collapsedGroups: "[]"
+        readonly property var collapsed: {
+            try { return JSON.parse(collapsedGroups) } catch (e) { return [] }
+        }
+        function toggle(group) {
+            const list = collapsed.slice()
+            const at = list.indexOf(group)
+            if (at >= 0)
+                list.splice(at, 1)
+            else
+                list.push(group)
+            collapsedGroups = JSON.stringify(list)
+        }
+    }
 
     function sectionName(group) {
         return group === "#rooms" ? qsTr("Group chats") : group === "" ? qsTr("No group") : group
@@ -397,16 +419,36 @@ Rectangle {
 
             section.property: backend.contacts.browsing && !pane.searching ? "group" : ""
             section.criteria: ViewSection.FullString
-            section.delegate: Label {
+            // A click on a group's name folds its people away, or back.
+            section.delegate: ItemDelegate {
+                id: header
                 required property string section
+                readonly property bool folded: groupState.collapsed.indexOf(section) >= 0
                 width: ListView.view.width
                 leftPadding: 20
+                rightPadding: 16
                 topPadding: 14
                 bottomPadding: 6
-                text: pane.sectionName(section).toUpperCase()
-                font.pixelSize: 11
-                font.letterSpacing: 1
-                color: pane.ui.accent
+                focusPolicy: Qt.NoFocus
+                onClicked: groupState.toggle(section)
+                background: Item {}
+                contentItem: RowLayout {
+                    spacing: 6
+                    Label {
+                        Layout.fillWidth: true
+                        text: pane.sectionName(header.section).toUpperCase()
+                        font.pixelSize: 11
+                        font.letterSpacing: 1
+                        color: header.hovered ? pane.ui.foreground : pane.ui.accent
+                        elide: Text.ElideRight
+                    }
+                    AppIcon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        name: header.folded ? "chevron-right" : "chevron-down"
+                        color: header.hovered ? pane.ui.foreground : pane.ui.muted
+                    }
+                }
             }
 
             delegate: ItemDelegate {
@@ -430,11 +472,15 @@ Rectangle {
                 readonly property bool showsDraft: !pane.searching && draft !== "" && !selected
 
                 readonly property bool selected: jid === backend.currentChat
+                // In a folded group, while the whole roster is shown.
+                readonly property bool folded: backend.contacts.browsing && !pane.searching
+                                               && groupState.collapsed.indexOf(group) >= 0
+                visible: !folded
                 readonly property bool focusedRow: list.activeFocus && ListView.isCurrentItem
                 readonly property color ink: selected ? pane.ui.selectionText : pane.ui.foreground
 
                 width: ListView.view.width
-                height: 56
+                height: folded ? 0 : 56
                 // Taking focus would end browsing before the click opens the chat.
                 focusPolicy: Qt.NoFocus
                 leftPadding: 20
