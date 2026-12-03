@@ -6,6 +6,7 @@
 #include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
+#include <QDir>
 #include <QGuiApplication>
 
 #include "backend.h"
@@ -247,6 +248,17 @@ QString Tray::state() const {
 
 QString Tray::iconName() const {
     return QStringLiteral("omajim-status-%1-symbolic").arg(state());
+}
+
+QString Tray::iconThemePath() const {
+    // The tray host looks the icon name up itself, in its own icon theme. An
+    // AppImage's icons aren't installed anywhere it looks (XDG_DATA_DIRS in
+    // AppRun only reaches us), so it's told where they are.
+    const QString appDir = qEnvironmentVariable("APPDIR");
+    if (appDir.isEmpty())
+        return {};
+    const QString icons = QDir(appDir).filePath("usr/share/icons");
+    return QDir(icons).exists() ? icons : QString();
 }
 
 void Tray::Activate(int, int) {

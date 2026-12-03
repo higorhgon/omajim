@@ -118,7 +118,7 @@ public:
     QString status() const { return QStringLiteral("Active"); }
     QString iconName() const;
     QString attentionIconName() const { return {}; }
-    QString iconThemePath() const { return {}; }
+    QString iconThemePath() const;
     bool itemIsMenu() const { return false; }
     QDBusObjectPath menu() const { return QDBusObjectPath("/MenuBar"); }
     bool available() const { return m_available; }

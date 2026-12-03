@@ -4,10 +4,24 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDir>
+#include <QFileInfo>
 #include <QHash>
 
 static const char *Service = "org.freedesktop.Notifications";
 static const char *Path = "/org/freedesktop/Notifications";
+
+// The notification daemon finds "omajim" in the icon theme when a package
+// installed it. Inside an AppImage nothing did, so the file itself goes.
+static QString appIcon() {
+    const QString appDir = qEnvironmentVariable("APPDIR");
+    if (!appDir.isEmpty()) {
+        const QString file = QDir(appDir).filePath("usr/share/icons/hicolor/scalable/apps/omajim.svg");
+        if (QFileInfo::exists(file))
+            return file;
+    }
+    return QStringLiteral("omajim");
+}
 
 Notifier::Notifier(QObject *parent) : QObject(parent) {
     QDBusConnection::sessionBus().connect(Service, Path, Service, "ActionInvoked", this,
@@ -18,7 +32,7 @@ void Notifier::notify(const QString &key, const QString &title, const QString &b
     // A new message from the same person replaces their last notification
     // instead of stacking up.
     QDBusMessage call = QDBusMessage::createMethodCall(Service, Path, Service, "Notify");
-    call << QStringLiteral("Omajim") << m_ids.value(key, 0u) << QStringLiteral("omajim") << title << body
+    call << QStringLiteral("Omajim") << m_ids.value(key, 0u) << appIcon() << title << body
          << QStringList{"default", tr("Open")} << QVariantMap{{"desktop-entry", "omajim"}} << -1;
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, key](QDBusPendingCallWatcher *watcher) {
