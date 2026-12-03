@@ -55,8 +55,9 @@ SOURCES += \
 
 linux {
     QT += dbus
-    HEADERS += ../src/tray.h
-    SOURCES += ../src/notifier.cpp ../src/secretstore.cpp ../src/tray.cpp
+    HEADERS += ../src/omarchyplugin.h ../src/tray.h
+    SOURCES += ../src/notifier.cpp ../src/omarchyplugin.cpp ../src/secretstore.cpp ../src/tray.cpp
+    RESOURCES += ../src/omarchy.qrc
 }
 
 macx {

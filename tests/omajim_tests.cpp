@@ -69,6 +69,7 @@
 #include "translator.h"
 #include "updater.h"
 #ifdef Q_OS_LINUX
+#include "omarchyplugin.h"
 #include "tray.h"
 #endif
 
@@ -2632,6 +2633,61 @@ private slots:
 
         backend.contacts()->clearUnread("bob@example.org");
         QCOMPARE(tray.state(), QString("offline"));
+    }
+
+    void omarchyPluginInstallsOnceAndHidesTheTrayIcon() {
+        QTemporaryDir dir;
+        const OmarchyPlugin::Paths paths{dir.filePath("state"), dir.filePath("config"), dir.filePath("data/marker")};
+        const QString plugin = paths.config + "/plugins/omajim.status";
+        const QString shellJson = paths.config + "/shell.json";
+
+        // Not Omarchy: nothing.
+        OmarchyPlugin::install(paths, false);
+        QVERIFY(!QDir(plugin).exists());
+
+        QDir().mkpath(paths.state);
+        QDir().mkpath(paths.config);
+        auto writeJson = [&](const QByteArray &json) {
+            QFile file(shellJson);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(json);
+        };
+        auto readJson = [&] {
+            QFile file(shellJson);
+            file.open(QIODevice::ReadOnly);
+            return QJsonDocument::fromJson(file.readAll()).object();
+        };
+        writeJson(R"({"bar": {"layout": {"right": [{"id": "omarchy.tray", "pinned": ["io.github.higorhgon.Omajim"]}]}}})");
+        OmarchyPlugin::install(paths, false);
+        QVERIFY(QFile::exists(plugin + "/BarWidget.qml"));
+        QVERIFY(QFile::exists(plugin + "/manifest.json"));
+        QVERIFY(QFile::exists(paths.marker));
+        QJsonObject layout = readJson()["bar"].toObject()["layout"].toObject();
+        QCOMPARE(layout["tray"].toArray().first().toObject()["id"].toString(), QString("omajim.status"));
+        QJsonObject tray = layout["right"].toArray().first().toObject();
+        QCOMPARE(tray["hidden"].toArray(), QJsonArray{"io.github.higorhgon.Omajim"});
+        QVERIFY(tray["pinned"].toArray().isEmpty());
+
+        // An old copy is brought up to date; a widget the user placed
+        // themselves still gets the tray icon hidden.
+        QFile old(plugin + "/BarWidget.qml");
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write("old");
+        old.close();
+        writeJson(R"({"bar": {"layout": {"right": [{"id": "omarchy.tray"}, {"id": "omajim.status"}]}}})");
+        OmarchyPlugin::install(paths, false);
+        QVERIFY(old.open(QIODevice::ReadOnly));
+        QVERIFY(old.readAll().contains("takeStatus"));
+        old.close();
+        layout = readJson()["bar"].toObject()["layout"].toObject();
+        QVERIFY(!layout.contains("tray"));
+        QCOMPARE(layout["right"].toArray().first().toObject()["hidden"].toArray(),
+                 QJsonArray{"io.github.higorhgon.Omajim"});
+
+        // Removed by the user: stays removed.
+        QDir(plugin).removeRecursively();
+        OmarchyPlugin::install(paths, false);
+        QVERIFY(!QDir(plugin).exists());
     }
 
     void trayMenuSetsTheStatus() {

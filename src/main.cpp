@@ -39,6 +39,7 @@
 #include "widgettray.h"
 #else
 #include "portalfilepicker.h"
+#include "omarchyplugin.h"
 #include "tray.h"
 #endif
 
@@ -130,6 +131,8 @@ int main(int argc, char *argv[]) {
     using Tray = WidgetTray;
 #else
     Tray tray(accounts.current());
+    // On Omarchy, the bar widget that stands in for the tray icon.
+    OmarchyPlugin::install(OmarchyPlugin::defaultPaths());
 #endif
     QObject::connect(&accounts, &Accounts::currentChanged, &tray, [&] { tray.setBackend(accounts.current()); });
     QObject::connect(&tray, &Tray::statusRequested, &accounts, &Accounts::setStatus);

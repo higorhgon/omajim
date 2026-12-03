@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/omarchy">
+        <file alias="omajim.status/BarWidget.qml">omarchy/omajim.status/BarWidget.qml</file>
+        <file alias="omajim.status/manifest.json">omarchy/omajim.status/manifest.json</file>
+    </qresource>
+</RCC>

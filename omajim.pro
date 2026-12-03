@@ -61,8 +61,9 @@ RESOURCES += src/resources.qrc
 HEADERS += src/idlemonitor.h src/instance.h src/notifier.h src/secretstore.h
 
 linux {
-HEADERS += src/portalfilepicker.h src/tray.h
-SOURCES += src/instance.cpp src/notifier.cpp src/portalfilepicker.cpp src/secretstore.cpp src/tray.cpp
+HEADERS += src/omarchyplugin.h src/portalfilepicker.h src/tray.h
+RESOURCES += src/omarchy.qrc
+SOURCES += src/instance.cpp src/notifier.cpp src/omarchyplugin.cpp src/portalfilepicker.cpp src/secretstore.cpp src/tray.cpp
 
 # Idle time from the compositor (ext-idle-notify-v1): the protocol's C code
 # is generated at build time by wayland-scanner, never committed.
