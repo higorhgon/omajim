@@ -9,6 +9,11 @@ Item {
     id: view
 
     readonly property var ui: theme.colors
+    // An account Omajim already knows, back without its saved password (it
+    // isn't kept, or the keyring had none): only the password is asked for.
+    // "Other details" opens the whole form.
+    property bool showDetails: false
+    readonly property bool passwordOnly: !accounts.adding && backend.jid !== "" && !showDetails
 
     function submit() {
         if (!signInButton.enabled)
@@ -21,9 +26,13 @@ Item {
 
     // The account in use, or nothing for a new one.
     function fill() {
+        showDetails = false
         jidField.text = backend.jid
         serverField.text = backend.host
         passwordField.text = ""
+        // As the account had it: someone who doesn't keep the password
+        // isn't asked to again by a box already ticked.
+        rememberBox.checked = backend.jid === "" || backend.savePassword
         if (jidField.text === "")
             jidField.forceActiveFocus()
         else
@@ -59,7 +68,8 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
-                    text: accounts.adding ? qsTr("Add an account") : qsTr("Sign in")
+                    text: accounts.adding ? qsTr("Add an account")
+                        : view.passwordOnly ? qsTr("Enter your password") : qsTr("Sign in")
                     color: view.ui.foreground
                     font.pixelSize: 20
                     font.weight: Font.DemiBold
@@ -67,7 +77,8 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     text: accounts.adding ? qsTr("Sign in to another XMPP account. To switch accounts, click your address at the top of the window.")
-                                                : qsTr("Sign in to your XMPP account.")
+                        : view.passwordOnly ? qsTr("To sign in as %1.").arg(backend.jid)
+                        : qsTr("Sign in to your XMPP account.")
                     color: view.ui.muted
                     font.pixelSize: 14
                     wrapMode: Text.Wrap
@@ -79,6 +90,7 @@ Item {
                 spacing: 10
                 AppTextField {
                     id: jidField
+                    visible: !view.passwordOnly
                     Layout.fillWidth: true
                     placeholderText: qsTr("Address (name@server)")
                     inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
@@ -93,6 +105,7 @@ Item {
                 }
                 AppTextField {
                     id: serverField
+                    visible: !view.passwordOnly
                     Layout.fillWidth: true
                     placeholderText: qsTr("Server (optional, host:port)")
                     inputMethodHints: Qt.ImhNoAutoUppercase
@@ -108,6 +121,14 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                AppButton {
+                    visible: view.passwordOnly
+                    text: qsTr("Other details")
+                    onClicked: {
+                        view.showDetails = true
+                        jidField.forceActiveFocus()
+                    }
+                }
                 Item { Layout.fillWidth: true }
                 AppButton {
                     visible: accounts.adding
