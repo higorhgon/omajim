@@ -14,6 +14,7 @@ void Notifier::setTrayIcon(QSystemTrayIcon *icon) {
 }
 
 void Notifier::notify(const QString &key, const QString &title, const QString &body) {
+    emit notified();
     if (!m_trayIcon || !m_trayIcon->isVisible())
         return;
     // A bandeja só informa que houve um clique, sem identificar a mensagem.

@@ -1,5 +1,23 @@
 <RCC>
     <qresource prefix="/widgets">
         <file alias="omajim.svg">../pkgbuild/omajim.svg</file>
+        <file alias="icons/omajim-status-away.svg">../pkgbuild/icons/omajim-status-away.svg</file>
+        <file alias="icons/omajim-status-chat.svg">../pkgbuild/icons/omajim-status-chat.svg</file>
+        <file alias="icons/omajim-status-connecting.svg">../pkgbuild/icons/omajim-status-connecting.svg</file>
+        <file alias="icons/omajim-status-dnd.svg">../pkgbuild/icons/omajim-status-dnd.svg</file>
+        <file alias="icons/omajim-status-error.svg">../pkgbuild/icons/omajim-status-error.svg</file>
+        <file alias="icons/omajim-status-message-new.svg">../pkgbuild/icons/omajim-status-message-new.svg</file>
+        <file alias="icons/omajim-status-offline.svg">../pkgbuild/icons/omajim-status-offline.svg</file>
+        <file alias="icons/omajim-status-online.svg">../pkgbuild/icons/omajim-status-online.svg</file>
+        <file alias="icons/omajim-status-xa.svg">../pkgbuild/icons/omajim-status-xa.svg</file>
+        <file alias="icons/omajim-light-status-away.svg">../pkgbuild/icons/omajim-light-status-away.svg</file>
+        <file alias="icons/omajim-light-status-chat.svg">../pkgbuild/icons/omajim-light-status-chat.svg</file>
+        <file alias="icons/omajim-light-status-connecting.svg">../pkgbuild/icons/omajim-light-status-connecting.svg</file>
+        <file alias="icons/omajim-light-status-dnd.svg">../pkgbuild/icons/omajim-light-status-dnd.svg</file>
+        <file alias="icons/omajim-light-status-error.svg">../pkgbuild/icons/omajim-light-status-error.svg</file>
+        <file alias="icons/omajim-light-status-message-new.svg">../pkgbuild/icons/omajim-light-status-message-new.svg</file>
+        <file alias="icons/omajim-light-status-offline.svg">../pkgbuild/icons/omajim-light-status-offline.svg</file>
+        <file alias="icons/omajim-light-status-online.svg">../pkgbuild/icons/omajim-light-status-online.svg</file>
+        <file alias="icons/omajim-light-status-xa.svg">../pkgbuild/icons/omajim-light-status-xa.svg</file>
     </qresource>
 </RCC>
