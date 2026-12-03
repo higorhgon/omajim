@@ -436,6 +436,13 @@ Rectangle {
                     x: parent.width - width
                 }
             }
+            // Out of the conversation list, as Ctrl+W and the row's menu do;
+            // the history stays.
+            IconButton {
+                iconName: "close"
+                description: qsTr("Close conversation") + " (Ctrl+W)"
+                onClicked: backend.closeConversation(backend.currentChat)
+            }
         }
         Rectangle {
             Layout.fillWidth: true
