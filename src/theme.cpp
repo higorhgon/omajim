@@ -13,13 +13,15 @@
 #include <QStandardPaths>
 #include <cmath>
 
+static QColor contrastInk(const QColor &color);
+
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &settingsFile)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
     if (!settingsFile.isEmpty()) {
         m_settings = std::make_unique<QSettings>(settingsFile, QSettings::IniFormat);
         const QString saved = m_settings->value("appearance/scheme").toString();
-        if (QStringList{"system", "light", "dark", "catppuccin"}.contains(saved))
+        if (isScheme(saved))
             m_scheme = saved;
     }
     // "System" follows the desktop switching between light and dark.
@@ -131,8 +133,8 @@ void Theme::reload() {
     // The window's title bar (Windows draws it) in the scheme's light or dark.
     if (!omarchy && qGuiApp)
         qGuiApp->styleHints()->setColorScheme(m_scheme == "system" ? Qt::ColorScheme::Unknown
-                                              : m_scheme == "light" ? Qt::ColorScheme::Light
-                                              : Qt::ColorScheme::Dark);
+                                              : contrastInk(values.value("background", QColor("#16161a"))) == QColor("#111111")
+                                                  ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
 #endif
     if (accent != m_accent || colors != m_colors || omarchy != m_followsOmarchy || glassy != m_glassy || opacity != m_opacity) {
         m_accent = accent;
@@ -145,13 +147,51 @@ void Theme::reload() {
 }
 
 void Theme::setScheme(const QString &scheme) {
-    if (scheme == m_scheme || !QStringList{"system", "light", "dark", "catppuccin"}.contains(scheme))
+    if (scheme == m_scheme || !isScheme(scheme))
         return;
     m_scheme = scheme;
     if (m_settings)
         m_settings->setValue("appearance/scheme", scheme);
     reload();
     emit changed();  // the scheme itself, even when the colors came out the same
+}
+
+// Omarchy's themes that came along, by file name: "tokyo-night".
+static QStringList omarchyThemes() {
+    QStringList names;
+    for (const QString &file : QDir(":/themes").entryList({"*.toml"}, QDir::Files))
+        names << file.chopped(5);
+    return names;
+}
+
+bool Theme::isScheme(const QString &scheme) {
+    return QStringList{"system", "light", "dark"}.contains(scheme) || omarchyThemes().contains(scheme);
+}
+
+QVariantList Theme::schemes() {
+    // Their own accents beside them too; System's is the gray between.
+    QVariantList list{QVariantMap{{"value", "system"}, {"label", "System"}, {"swatch", "#8a8a8f"}},
+                      QVariantMap{{"value", "light"}, {"label", "Light"},
+                                  {"swatch", schemeColors("light").value("accent").name()}},
+                      QVariantMap{{"value", "dark"}, {"label", "Dark"},
+                                  {"swatch", schemeColors("dark").value("accent").name()}}};
+    // "tokyo-night" as "Tokyo Night", in alphabetical order, with the
+    // theme's accent beside it.
+    QList<QVariantMap> themes;
+    for (const QString &name : omarchyThemes()) {
+        QStringList words = name.split('-');
+        for (QString &word : words)
+            word[0] = word[0].toUpper();
+        const QMap<QString, QColor> colors = readColors(":/themes/" + name + ".toml");
+        themes << QVariantMap{{"value", name}, {"label", words.join(' ')},
+                              {"swatch", colors.value("accent", colors.value("foreground")).name()}};
+    }
+    std::sort(themes.begin(), themes.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        return a.value("label").toString().localeAwareCompare(b.value("label").toString()) < 0;
+    });
+    for (const QVariantMap &theme : std::as_const(themes))
+        list << theme;
+    return list;
 }
 
 QMap<QString, QColor> Theme::schemeColors(const QString &scheme) {
@@ -168,11 +208,9 @@ QMap<QString, QColor> Theme::schemeColors(const QString &scheme) {
         return colors({{"background", "#fafafa"}, {"foreground", "#18181b"}, {"accent", "#a16207"},
                        {"lighter_background", "#e9e9ec"}, {"selection", "#f3e2b0"},
                        {"red", "#c62828"}, {"green", "#15803d"}, {"yellow", "#ca8a04"}, {"orange", "#c2410c"}});
-    // Catppuccin Mocha, as Omarchy's catppuccin theme has it.
-    if (name == "catppuccin")
-        return colors({{"background", "#1e1e2e"}, {"foreground", "#cdd6f4"}, {"accent", "#89b4fa"},
-                       {"lighter_background", "#313244"}, {"selection", "#45475a"},
-                       {"red", "#f38ba8"}, {"green", "#a6e3a1"}, {"yellow", "#f9e2af"}, {"orange", "#fab387"}});
+    // One of Omarchy's themes, as it ships them.
+    if (name != "dark" && QFile::exists(":/themes/" + name + ".toml"))
+        return readColors(":/themes/" + name + ".toml");
     // Dark: Omajim's neutral, with a white accent rather than Omarchy's yellow.
     return colors({{"background", "#16161a"}, {"foreground", "#e4e4e7"}, {"accent", "#FFFFFF"}});
 }

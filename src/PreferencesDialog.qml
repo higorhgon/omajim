@@ -88,19 +88,91 @@ AppDialog {
             spacing: 10
 
             // Omarchy's theme decides the colors when there is one; elsewhere
-            // (Windows, other distributions) a built-in scheme does.
+            // (Windows, other distributions) the scheme picked here does:
+            // System, Light, Dark, or one of Omarchy's themes.
             Section {
                 visible: !theme.followsOmarchy
                 text: qsTr("Appearance").toUpperCase()
             }
-            AppSegmented {
+            Rectangle {
                 id: schemeChoice
+                property string value: "system"
+                function labelOf(scheme) {
+                    return scheme.value === "system" ? qsTr("System") : scheme.value === "light" ? qsTr("Light")
+                         : scheme.value === "dark" ? qsTr("Dark") : scheme.label
+                }
+                readonly property var current: theme.schemes.find(scheme => scheme.value === value) ?? theme.schemes[0]
+
                 visible: !theme.followsOmarchy
                 Layout.fillWidth: true
-                options: [{label: qsTr("System"), value: "system"},
-                          {label: qsTr("Light"), value: "light"},
-                          {label: qsTr("Dark"), value: "dark"},
-                          {label: "Catppuccin", value: "catppuccin"}]
+                implicitHeight: 32
+                radius: Math.min(4, theme.radius)
+                color: schemeMouse.containsMouse ? dialog.ui.hover : dialog.ui.background
+                border.color: dialog.ui.border
+
+                Rectangle {
+                    id: schemeSwatch
+                    visible: !!schemeChoice.current.swatch
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 10
+                    height: 10
+                    radius: 2
+                    color: schemeChoice.current.swatch ?? "transparent"
+                }
+                Label {
+                    anchors.left: schemeSwatch.visible ? schemeSwatch.right : parent.left
+                    anchors.leftMargin: schemeSwatch.visible ? 8 : 12
+                    anchors.right: schemeArrow.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: schemeChoice.labelOf(schemeChoice.current)
+                    color: dialog.ui.foreground
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                }
+                AppIcon {
+                    id: schemeArrow
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    name: "chevron-down"
+                    color: dialog.ui.muted
+                }
+                MouseArea {
+                    id: schemeMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: schemeMenu.toggle(schemeChoice, 0, schemeChoice.height + 4)
+                }
+                AppMenu {
+                    id: schemeMenu
+                    hasChecks: true
+                    width: schemeChoice.width
+                    // The list is longer than the window: open it at the
+                    // scheme in use.
+                    onOpened: {
+                        const index = theme.schemes.findIndex(scheme => scheme.value === schemeChoice.value)
+                        if (index >= 0)
+                            contentItem.positionViewAtIndex(index, ListView.Center)
+                    }
+                    Instantiator {
+                        model: theme.schemes
+                        delegate: AppMenuItem {
+                            required property var modelData
+                            text: schemeChoice.labelOf(modelData)
+                            swatch: modelData.swatch ?? ""
+                            checkable: true
+                            checked: schemeChoice.value === modelData.value
+                            onTriggered: schemeChoice.value = modelData.value
+                        }
+                        onObjectAdded: (index, object) => schemeMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => schemeMenu.removeItem(object)
+                    }
+                }
             }
 
             Section { text: qsTr("Automatic away").toUpperCase() }

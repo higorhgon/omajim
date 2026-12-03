@@ -31,6 +31,8 @@ HEADERS += \
     ../src/translator.h \
     ../src/updater.h
 
+RESOURCES += ../src/themes.qrc
+
 SOURCES += \
     omajim_tests.cpp \
     ../src/accounts.cpp \

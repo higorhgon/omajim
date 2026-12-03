@@ -22,9 +22,12 @@ class Theme : public QObject {
     // green, yellow, and orange that presence dots use.
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     // Without an Omarchy theme (Windows, other distributions) the colors come
-    // from a built-in scheme the user picks: system, light, dark, catppuccin.
+    // from a scheme the user picks: system, light, dark, or one of Omarchy's
+    // own themes, which come along (src/themes) by their names.
     Q_PROPERTY(bool followsOmarchy READ followsOmarchy NOTIFY changed)
     Q_PROPERTY(QString scheme READ scheme WRITE setScheme NOTIFY changed)
+    // Every scheme to pick from, for the preferences: {value, label, swatch}.
+    Q_PROPERTY(QVariantList schemes READ schemes CONSTANT)
     // Omarchy's Glassy windows (omarchy hyprland window transparency glassy):
     // the window's own surfaces turn see-through so Hyprland blurs what is
     // behind them, while text, cards and controls stay solid. The palette's
@@ -49,6 +52,8 @@ public:
     bool glassy() const { return m_glassy; }
     bool translucent() const { return m_opacity < 1.0; }
     QString scheme() const { return m_scheme; }
+    static QVariantList schemes();
+    static bool isScheme(const QString &scheme);
     void setScheme(const QString &scheme);
 
     // How opaque the window's surfaces are under Glassy: Omarchy fades GTK

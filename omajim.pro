@@ -55,7 +55,7 @@ SOURCES += \
     src/translator.cpp \
     src/updater.cpp
 
-RESOURCES += src/resources.qrc
+RESOURCES += src/resources.qrc src/themes.qrc
 
 # A mesma interface sobre as APIs de cada sistema.
 HEADERS += src/idlemonitor.h src/instance.h src/notifier.h src/secretstore.h

@@ -1,0 +1,28 @@
+<RCC>
+    <qresource prefix="/themes">
+        <file alias="anduril-bluechip.toml">themes/anduril-bluechip.toml</file>
+        <file alias="catppuccin-latte.toml">themes/catppuccin-latte.toml</file>
+        <file alias="catppuccin.toml">themes/catppuccin.toml</file>
+        <file alias="ethereal.toml">themes/ethereal.toml</file>
+        <file alias="everforest.toml">themes/everforest.toml</file>
+        <file alias="flexoki-light.toml">themes/flexoki-light.toml</file>
+        <file alias="gruvbox.toml">themes/gruvbox.toml</file>
+        <file alias="hackerman.toml">themes/hackerman.toml</file>
+        <file alias="jade-horse.toml">themes/jade-horse.toml</file>
+        <file alias="kanagawa.toml">themes/kanagawa.toml</file>
+        <file alias="last-horizon.toml">themes/last-horizon.toml</file>
+        <file alias="lumon.toml">themes/lumon.toml</file>
+        <file alias="lupine.toml">themes/lupine.toml</file>
+        <file alias="matte-black.toml">themes/matte-black.toml</file>
+        <file alias="miasma.toml">themes/miasma.toml</file>
+        <file alias="nord.toml">themes/nord.toml</file>
+        <file alias="retro-82.toml">themes/retro-82.toml</file>
+        <file alias="ristretto.toml">themes/ristretto.toml</file>
+        <file alias="rose-pine.toml">themes/rose-pine.toml</file>
+        <file alias="solitude.toml">themes/solitude.toml</file>
+        <file alias="starship.toml">themes/starship.toml</file>
+        <file alias="tokyo-night.toml">themes/tokyo-night.toml</file>
+        <file alias="vantablack.toml">themes/vantablack.toml</file>
+        <file alias="white.toml">themes/white.toml</file>
+    </qresource>
+</RCC>

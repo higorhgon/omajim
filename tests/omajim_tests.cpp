@@ -201,6 +201,16 @@ private slots:
             theme.setScheme("catppuccin");
             QCOMPARE(theme.colors().value("background").value<QColor>(), QColor("#1e1e2e"));
             QCOMPARE(theme.accent(), QString("#89B4FA"));
+            // Every one of Omarchy's themes comes along, by its name.
+            theme.setScheme("tokyo-night");
+            QCOMPARE(theme.scheme(), QString("tokyo-night"));
+            QCOMPARE(theme.colors().value("background").value<QColor>(), QColor("#1a1b26"));
+            const QVariantList schemes = Theme::schemes();
+            QCOMPARE(schemes.first().toMap().value("value").toString(), QString("system"));
+            QVERIFY(std::any_of(schemes.cbegin(), schemes.cend(), [](const QVariant &scheme) {
+                return scheme.toMap().value("label").toString() == "Tokyo Night";
+            }));
+            QCOMPARE(schemes.size(), 3 + 24);
             theme.setScheme("light");
             QCOMPARE(theme.colors().value("background").value<QColor>(), QColor("#fafafa"));
             theme.setScheme("nonsense");
