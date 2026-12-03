@@ -369,6 +369,48 @@ private slots:
         QVERIFY(translator.translate("Main", "Quit").isNull());
     }
 
+    void translatorFollowsTheSystemOrThePreferences() {
+        // Automatic, without Omarchy: the system's language (Xubuntu in
+        // pt_BR.UTF-8), or a sibling of it, or English.
+        const QStringList catalogs{"en", "pt-BR"};
+        QCOMPARE(Translator::pickLanguage({"pt-BR", "pt"}, catalogs), QString("pt-BR"));
+        QCOMPARE(Translator::pickLanguage({"pt_BR"}, catalogs), QString("pt-BR"));
+        QCOMPARE(Translator::pickLanguage({"pt-PT"}, catalogs), QString("pt-BR"));
+        QCOMPARE(Translator::pickLanguage({"de-DE", "en-US"}, catalogs), QString("en"));
+        QCOMPARE(Translator::pickLanguage({"de-DE"}, catalogs), QString("en"));
+
+        QTemporaryDir dir;
+        write(dir.path() + "/en.json", "{}");
+        write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})");
+        const QString settings = dir.filePath("omajim.conf");
+        {
+            Translator translator(dir.path() + "/no-omarchy", dir.path());
+            translator.setSystemLanguages({"pt-BR"});
+            translator.setSettingsFile(settings);
+            QCOMPARE(translator.choice(), QString("auto"));
+            QCOMPARE(translator.language(), QString("pt-BR"));
+            QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+            // Picked in the preferences: wins, and is kept.
+            translator.setChoice("en");
+            QCOMPARE(translator.language(), QString("en"));
+            translator.setChoice("klingon");
+            QCOMPARE(translator.choice(), QString("en"));
+            const QVariantList languages = translator.languages();
+            QCOMPARE(languages.first().toMap().value("value").toString(), QString("auto"));
+            QCOMPARE(languages.last().toMap().value("label").toString(), QString("Português (Brasil)"));
+        }
+        Translator reopened(dir.path() + "/no-omarchy", dir.path());
+        reopened.setSystemLanguages({"pt-BR"});
+        reopened.setSettingsFile(settings);
+        QCOMPARE(reopened.language(), QString("en"));
+        // Omarchy's language file beats the system's on Automatic.
+        reopened.setChoice("auto");
+        write(dir.path() + "/no-omarchy", "en\n");
+        Translator omarchy(dir.path() + "/no-omarchy", dir.path());
+        omarchy.setSystemLanguages({"pt-BR"});
+        QCOMPARE(omarchy.language(), QString("en"));
+    }
+
     void bundledCatalogTranslatesTheApp() {
         QTemporaryDir dir;
         write(dir.path() + "/language", "pt-BR\n");

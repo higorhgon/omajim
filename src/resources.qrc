@@ -9,6 +9,7 @@
         <file alias="AppMenuItem.qml">AppMenuItem.qml</file>
         <file alias="AppMenuSeparator.qml">AppMenuSeparator.qml</file>
         <file alias="AppSegmented.qml">AppSegmented.qml</file>
+        <file alias="AppSelect.qml">AppSelect.qml</file>
         <file alias="AppTextField.qml">AppTextField.qml</file>
         <file alias="ChatLine.qml">ChatLine.qml</file>
         <file alias="ChatPane.qml">ChatPane.qml</file>

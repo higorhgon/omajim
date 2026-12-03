@@ -8,11 +8,13 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSettings>
 
 Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
     : QTranslator(parent),
       m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
       m_catalogDirectory(catalogDirectory) {
+    m_systemLanguages = QLocale::system().uiLanguages();
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -79,6 +81,64 @@ QLocale Translator::formatLocale(const QString &language) {
     return QLocale(language);
 }
 
+QStringList Translator::catalogs() const {
+    QStringList codes;
+    for (const QString &file : QDir(m_catalogDirectory).entryList({"*.json"}, QDir::Files))
+        codes << file.chopped(5);
+    return codes;
+}
+
+QString Translator::pickLanguage(const QStringList &systemLanguages, const QStringList &catalogs) {
+    for (QString wanted : systemLanguages) {
+        wanted.replace('_', '-');
+        for (const QString &code : catalogs)
+            if (code.compare(wanted, Qt::CaseInsensitive) == 0)
+                return code;
+        const QString base = wanted.section('-', 0, 0);
+        for (const QString &code : catalogs)
+            if (code.section('-', 0, 0).compare(base, Qt::CaseInsensitive) == 0)
+                return code;
+    }
+    return "en";
+}
+
+QVariantList Translator::languages() const {
+    QVariantList list{QVariantMap{{"value", "auto"}, {"label", "Automatic"}}};
+    for (const QString &code : catalogs()) {
+        const QLocale locale(code);
+        QString label = code == "en" ? QStringLiteral("English") : locale.nativeLanguageName();
+        if (!label.isEmpty())
+            label[0] = label[0].toUpper();
+        if (code.contains('-'))
+            label += " (" + locale.nativeTerritoryName() + ")";
+        list << QVariantMap{{"value", code}, {"label", label}};
+    }
+    return list;
+}
+
+void Translator::setSettingsFile(const QString &file) {
+    m_settingsFile = file;
+    const QString saved = QSettings(file, QSettings::IniFormat).value("appearance/language", "auto").toString();
+    if (saved == "auto" || catalogs().contains(saved))
+        m_choice = saved;
+    reload();
+}
+
+void Translator::setChoice(const QString &choice) {
+    if (choice == m_choice || (choice != "auto" && !catalogs().contains(choice)))
+        return;
+    m_choice = choice;
+    if (!m_settingsFile.isEmpty())
+        QSettings(m_settingsFile, QSettings::IniFormat).setValue("appearance/language", choice);
+    reload();
+    emit changed();  // the choice itself, even when the language stays
+}
+
+void Translator::setSystemLanguages(const QStringList &languages) {
+    m_systemLanguages = languages;
+    reload();
+}
+
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
     // A null string tells Qt there is no translation, so it shows the English.
     const QJsonValue value = m_strings.value(QString::fromUtf8(sourceText));
@@ -106,7 +166,10 @@ void Translator::reload() {
         m_watcher.addPath(m_languageFile);
 
     // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
+    // Picked in the preferences, or Omarchy's, or the system's.
+    const QString language = m_choice != "auto" ? m_choice
+                           : QFileInfo::exists(m_languageFile) ? readLanguage(m_languageFile)
+                           : pickLanguage(m_systemLanguages, catalogs());
     if (language == m_language)
         return;
 

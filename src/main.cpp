@@ -116,6 +116,7 @@ int main(int argc, char *argv[]) {
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
     Translator translator;
+    translator.setSettingsFile(QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim").filePath("omajim.conf"));
     app.installTranslator(&translator);
 
     Theme theme({}, nullptr, {}, QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim").filePath("omajim.conf"));
