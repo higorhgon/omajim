@@ -309,6 +309,21 @@ private slots:
         off.check();
         QTest::qWait(200);
         QVERIFY(!off.available());
+
+        // Asked for in the preferences: it looks even turned off, says what
+        // it found, and a dismissed version shows again.
+        off.checkNow();
+        QCOMPARE(off.checkState(), QString("checking"));
+        QTRY_COMPARE(off.checkState(), QString("found"));
+        QVERIFY(off.available());
+        Updater current(Updater::Kind::AppImage, settings, api, "1.1.0");
+        current.checkNow();
+        QTRY_COMPARE(current.checkState(), QString("current"));
+        QVERIFY(!current.available());
+        Updater unreachable(Updater::Kind::AppImage, settings, QUrl::fromLocalFile(dir.filePath("missing.json")).toString(), "1.0.0");
+        unreachable.checkNow();
+        QTRY_COMPARE(unreachable.checkState(), QString("failed"));
+        QVERIFY(!unreachable.checkError().isEmpty());
     }
 
     void themeFollowsHyprlandRounding() {

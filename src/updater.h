@@ -26,6 +26,11 @@ class Updater : public QObject {
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(qreal progress READ progress NOTIFY changed)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
+    // A check asked for in the preferences: "", checking, current (nothing
+    // newer), found or failed.
+    Q_PROPERTY(QString checkState READ checkState NOTIFY changed)
+    Q_PROPERTY(QString checkError READ checkError NOTIFY changed)
+    Q_PROPERTY(QString currentVersion READ currentVersion CONSTANT)
 
 public:
     enum class Kind { None, AppImage, WindowsInstalled, WindowsPortable };
@@ -44,6 +49,9 @@ public:
     QString state() const { return m_state; }
     qreal progress() const { return m_progress; }
     QString errorText() const { return m_error; }
+    QString checkState() const { return m_checkState; }
+    QString checkError() const { return m_checkError; }
+    QString currentVersion() const { return m_current; }
 
     // Whether a release tag ("v1.2.0") is newer than a version ("1.1.3").
     static bool isNewer(const QString &tag, const QString &current);
@@ -51,6 +59,9 @@ public:
     static QString listedHash(const QByteArray &sums, const QString &name);
 
     Q_INVOKABLE void check();
+    // Looks now, even with the daily check off, and says what it found; a
+    // version dismissed before shows again.
+    Q_INVOKABLE void checkNow();
     // Downloads, checks and installs; the portable build opens the page.
     Q_INVOKABLE void update();
     // Hides the notice until the next version.
@@ -64,6 +75,7 @@ signals:
 
 private:
     void start();
+    void request();
     void received(QNetworkReply *reply);
     void fail(const QString &text);
     void install(const QString &file);
@@ -81,6 +93,8 @@ private:
     QString m_state = "idle";
     qreal m_progress = 0;
     QString m_error;
+    QString m_checkState;
+    QString m_checkError;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_checking;
     QTimer m_daily;

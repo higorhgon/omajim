@@ -117,7 +117,23 @@ static QNetworkRequest apiRequest(const QUrl &url, const QString &version) {
 }
 
 void Updater::check() {
-    if (!supported() || !m_enabled || m_checking || m_state == "downloading" || m_state == "installing")
+    if (!supported() || !m_enabled)
+        return;
+    request();
+}
+
+void Updater::checkNow() {
+    if (!supported() || m_state == "downloading" || m_state == "installing")
+        return;
+    m_checkState = "checking";
+    m_checkError.clear();
+    emit changed();
+    // One already on its way answers this too.
+    request();
+}
+
+void Updater::request() {
+    if (m_checking || m_state == "downloading" || m_state == "installing")
         return;
     m_checking = m_network.get(apiRequest(QUrl(m_releaseApi), m_current));
     connect(m_checking, &QNetworkReply::finished, this, [this, reply = m_checking.data()] { received(reply); });
@@ -125,13 +141,26 @@ void Updater::check() {
 
 void Updater::received(QNetworkReply *reply) {
     reply->deleteLater();
-    // Offline, rate-limited, or no release yet: try again tomorrow, quietly.
-    if (reply->error() != QNetworkReply::NoError)
+    const bool asked = m_checkState == "checking";
+    // Offline, rate-limited, or no release yet: the daily check tries again
+    // tomorrow, quietly; one asked for says so.
+    if (reply->error() != QNetworkReply::NoError) {
+        if (asked) {
+            m_checkState = "failed";
+            m_checkError = reply->errorString();
+            emit changed();
+        }
         return;
+    }
     const QJsonObject release = QJsonDocument::fromJson(reply->readAll()).object();
     const QString tag = release.value("tag_name").toString();
-    if (release.value("draft").toBool() || release.value("prerelease").toBool() || !isNewer(tag, m_current))
+    if (release.value("draft").toBool() || release.value("prerelease").toBool() || !isNewer(tag, m_current)) {
+        if (asked) {
+            m_checkState = "current";
+            emit changed();
+        }
         return;
+    }
 
     QString version = tag;
     if (version.startsWith('v') || version.startsWith('V'))
@@ -142,7 +171,9 @@ void Updater::received(QNetworkReply *reply) {
         m_assets.insert(object.value("name").toString(), object.value("browser_download_url").toString());
     }
     m_pageUrl = release.value("html_url").toString();
-    m_dismissed = m_settings.value("updates/dismissed").toString() == version;
+    m_dismissed = !asked && m_settings.value("updates/dismissed").toString() == version;
+    if (asked)
+        m_checkState = "found";
     if (version != m_latest || m_state == "failed") {
         m_latest = version;
         m_state = "idle";
