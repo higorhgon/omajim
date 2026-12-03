@@ -4,7 +4,7 @@ pkgname=omajim-git
 # O Omajim em Python tinha este nome, na versão 2.6 do Gajim: a epoch faz
 # a 1.0 desta reescrita valer mais que ela.
 epoch=1
-pkgver=1.1.3
+pkgver=1.1.4
 pkgrel=1
 pkgdesc='Cliente XMPP para o Omarchy, com transferência de arquivos SI (Pidgin)'
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,7 @@ sha256sums=()
 # Uma versão por commit, para o arch-repo recompilar a cada mudança.
 pkgver() {
   cd "$startdir/.."
-  printf "1.1.3.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf "1.1.4.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
