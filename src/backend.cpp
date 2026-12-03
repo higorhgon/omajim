@@ -407,9 +407,17 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
         for (const QSslError &error : errors) {
             if (error.certificate().isNull())
                 continue;
+            // The same handshake can report it more than once.
+            if (m_pendingCertificate == error.certificate())
+                return;
             // Stop before authenticating: the password must never go to a
-            // server whose certificate the user hasn't accepted.
-            m_client->disconnectFromServer();
+            // server whose certificate the user hasn't accepted. Left
+            // unignored, the socket aborts the handshake on its own when this
+            // returns; disconnecting here, inside the signal, would flush the
+            // socket, resume the handshake and report the errors again, over
+            // and over until the stack runs out. So only the reconnecting is
+            // stopped, right after.
+            QTimer::singleShot(0, this, [this] { m_client->disconnectFromServer(); });
             m_pendingCertificate = error.certificate();
             setError(tr("The server's certificate isn't trusted: %1").arg(error.errorString()));
             emit certificateChanged();
