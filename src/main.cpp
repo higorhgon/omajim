@@ -83,7 +83,14 @@ int main(int argc, char *argv[]) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     app.setWindowIcon(QIcon(":/widgets/omajim.svg"));
 #else
-    app.setWindowIcon(QIcon::fromTheme("omajim"));
+    // The installed icon when there is one; otherwise (the AppImage, whose
+    // icons nothing installed and which has no SVG icon engine) the copy
+    // inside, as PNGs. Xfce's taskbar and other X11 panels draw the window
+    // icon (_NET_WM_ICON) and show nothing without it.
+    QIcon builtIn;
+    for (int size : {16, 24, 32, 48, 64, 128, 256})
+        builtIn.addFile(QString(":/icons/omajim-%1.png").arg(size), QSize(size, size));
+    app.setWindowIcon(qEnvironmentVariableIsEmpty("APPDIR") ? QIcon::fromTheme("omajim", builtIn) : builtIn);
 #endif
 
     // An xmpp: link the desktop opens with us (omajim.desktop's %u).

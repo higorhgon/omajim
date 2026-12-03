@@ -16,6 +16,13 @@
         <file alias="ContactPane.qml">ContactPane.qml</file>
         <file alias="IconButton.qml">IconButton.qml</file>
         <file alias="Main.qml">Main.qml</file>
+        <file alias="icons/omajim-16.png">icons/app/omajim-16.png</file>
+        <file alias="icons/omajim-24.png">icons/app/omajim-24.png</file>
+        <file alias="icons/omajim-32.png">icons/app/omajim-32.png</file>
+        <file alias="icons/omajim-48.png">icons/app/omajim-48.png</file>
+        <file alias="icons/omajim-64.png">icons/app/omajim-64.png</file>
+        <file alias="icons/omajim-128.png">icons/app/omajim-128.png</file>
+        <file alias="icons/omajim-256.png">icons/app/omajim-256.png</file>
         <file alias="NewSmileyDialog.qml">NewSmileyDialog.qml</file>
         <file alias="PreferencesDialog.qml">PreferencesDialog.qml</file>
         <file alias="PresenceDot.qml">PresenceDot.qml</file>
