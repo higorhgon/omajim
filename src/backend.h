@@ -62,6 +62,8 @@ class Backend : public QObject {
     Q_PROPERTY(int awayMinutes READ awayMinutes WRITE setAwayMinutes NOTIFY idleTimesChanged)
     Q_PROPERTY(int xaMinutes READ xaMinutes WRITE setXaMinutes NOTIFY idleTimesChanged)
     Q_PROPERTY(bool notifications READ notifications WRITE setNotifications NOTIFY notificationsChanged)
+    Q_PROPERTY(bool soundOnMessage READ soundOnMessage WRITE setSoundOnMessage NOTIFY soundOnMessageChanged)
+    Q_PROPERTY(bool openOnMessage READ openOnMessage WRITE setOpenOnMessage NOTIFY openOnMessageChanged)
     Q_PROPERTY(bool textSmileys READ textSmileys WRITE setTextSmileys NOTIFY textSmileysChanged)
     Q_PROPERTY(QString closeAction READ closeAction WRITE setCloseAction NOTIFY closeActionChanged)
     // Empty for the system's own format.
@@ -139,6 +141,10 @@ public:
     void setXaMinutes(int minutes);
     bool notifications() const;
     void setNotifications(bool on);
+    bool soundOnMessage() const;
+    void setSoundOnMessage(bool on);
+    bool openOnMessage() const;
+    void setOpenOnMessage(bool on);
     bool textSmileys() const;
     void setTextSmileys(bool on);
     QString closeAction() const;
@@ -376,6 +382,8 @@ signals:
     void ownNicknameChanged();
     // A notification was clicked; the window should come forward.
     void raiseRequested();
+    // An incoming message worth alerting on (not Busy, not group-chat noise).
+    void messageAlerted(bool playSound);
     void roomServiceChanged();
     void roomSettingsRead(const QVariantMap &settings);
     void currentChatReselected();
@@ -384,6 +392,8 @@ signals:
     void savePasswordChanged();
     void idleTimesChanged();
     void notificationsChanged();
+    void soundOnMessageChanged();
+    void openOnMessageChanged();
     void textSmileysChanged();
     void closeActionChanged();
     void dateFormatChanged();

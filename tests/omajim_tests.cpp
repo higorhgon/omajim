@@ -1271,12 +1271,16 @@ private slots:
             QCOMPARE(backend.awayMinutes(), 5);
             QCOMPARE(backend.xaMinutes(), 15);
             QVERIFY(backend.notifications());
+            QVERIFY(!backend.soundOnMessage());
+            QVERIFY(!backend.openOnMessage());
             QVERIFY(backend.textSmileys());
             QSignalSpy idle(&backend, &Backend::idleTimesChanged);
             backend.setAwayMinutes(10);
             backend.setXaMinutes(0);
             QCOMPARE(idle.count(), 2);
             backend.setNotifications(false);
+            backend.setSoundOnMessage(true);
+            backend.setOpenOnMessage(true);
             backend.setTextSmileys(false);
             QCOMPARE(backend.closeAction(), QString("tray"));
             backend.setCloseAction("sideways");
@@ -1290,6 +1294,8 @@ private slots:
         QCOMPARE(backend.awayMinutes(), 10);
         QCOMPARE(backend.xaMinutes(), 0);
         QVERIFY(!backend.notifications());
+        QVERIFY(backend.soundOnMessage());
+        QVERIFY(backend.openOnMessage());
         QVERIFY(!backend.textSmileys());
         QCOMPARE(backend.closeAction(), QString("minimize"));
     }

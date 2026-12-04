@@ -90,7 +90,10 @@ ApplicationWindow {
     Connections {
         target: accounts
         function onRaiseRequested() {
-            win.show()
+            if (win.visibility === Window.Minimized)
+                win.showNormal()
+            else
+                win.show()
             win.raise()
             win.requestActivate()
         }

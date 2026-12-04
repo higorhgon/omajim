@@ -76,6 +76,7 @@ Backend *Accounts::create(const QString &jid) {
         setCurrent(backend);
         emit raiseRequested();
     });
+    connect(backend, &Backend::messageAlerted, this, &Accounts::messageAlerted);
     return backend;
 }
 
