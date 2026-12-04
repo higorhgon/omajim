@@ -154,7 +154,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
 #endif
     app.setApplicationName("omajim");
-    app.setApplicationVersion("1.1.7");
+    app.setApplicationVersion("1.1.8");
 
     // Matches the window to omajim.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
