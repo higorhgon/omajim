@@ -1,3 +1,4 @@
+import QtCore
 import QtQml
 import QtQuick
 import QtQuick.Controls
@@ -36,8 +37,16 @@ ApplicationWindow {
     palette.toolTipBase: ui.panel
     palette.toolTipText: ui.foreground
 
-    // Typing goes to a text field, so single-key shortcuts stand down.
-    readonly property bool typing: activeFocusItem !== null && activeFocusItem.cursorPosition !== undefined
+    // Typing goes to a visible text field, so single-key shortcuts stand down.
+    readonly property bool typing: activeFocusItem !== null && activeFocusItem.visible && activeFocusItem.cursorPosition !== undefined
+
+    Settings {
+        id: layoutSettings
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/omajim/omajim.conf"
+        category: "layout"
+        property int contactPaneWidth: 300
+        property int searchPanelWidth: 320
+    }
     readonly property string ownPresence: backend.connectionState === "online" ? backend.status
                                          : backend.connectionState === "connecting" ? "connecting" : "offline"
 
@@ -120,6 +129,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: win.quit() }
     Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: backend.showAllContacts = !backend.showAllContacts }
     Shortcut { sequences: ["Ctrl+K", "Ctrl+T"]; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: contactPane.focusSearch() }
+    Shortcut { sequence: "Ctrl+G"; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: searchPanel.toggleShortcut() }
     Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: contactPane.setCollapsed(!contactPane.collapsed) }
     // Ctrl+1, Ctrl+2…: the accounts, in the order of their menu.
     Instantiator {
@@ -436,6 +446,12 @@ ApplicationWindow {
             spacing: 6
 
             IconButton {
+                iconName: "search"
+                description: qsTr("Search all conversations (Ctrl+G)")
+                checked: searchPanel.open
+                onClicked: searchPanel.toggleButton()
+            }
+            IconButton {
                 iconName: "user-add"
                 description: qsTr("Add a contact (Ctrl+N)")
                 onClicked: addContactDialog.open()
@@ -623,24 +639,98 @@ ApplicationWindow {
 
                 ContactPane {
                     id: contactPane
+                    clip: true
                     onAliasRequested: (jid, alias, rosterName) => {
                         aliasDialog.jid = jid
                         aliasDialog.rosterName = rosterName
                         aliasField.text = alias
                         aliasDialog.open()
                     }
-                    Layout.preferredWidth: collapsed ? 68 : 300
+                    Layout.preferredWidth: collapsed
+                        ? 68
+                        : Math.max(200, Math.min(layoutSettings.contactPaneWidth, win.width - (searchPanel.open ? layoutSettings.searchPanelWidth : 0) - 240))
                     Layout.fillHeight: true
                 }
                 Rectangle {
+                    id: leftDivider
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
-                    color: win.ui.border
+                    color: leftHandle.containsMouse || leftHandle.pressed ? win.ui.accent : win.ui.border
+                    z: 2
+
+                    MouseArea {
+                        id: leftHandle
+                        enabled: !contactPane.collapsed
+                        anchors.centerIn: parent
+                        width: 9
+                        height: parent.height
+                        hoverEnabled: true
+                        cursorShape: enabled ? Qt.SplitHCursor : Qt.ArrowCursor
+                        property real startX: 0
+                        property int startWidth: 0
+                        onPressed: mouse => {
+                            startX = mapToItem(win.contentItem, mouse.x, 0).x
+                            startWidth = layoutSettings.contactPaneWidth
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed)
+                                return
+                            const x = mapToItem(win.contentItem, mouse.x, 0).x
+                            const rtl = Qt.application.layoutDirection === Qt.RightToLeft
+                            const delta = rtl ? (startX - x) : (x - startX)
+                            const rightReserved = searchPanel.open ? layoutSettings.searchPanelWidth : 0
+                            const maxW = Math.max(200, Math.min(520, win.width - rightReserved - 240))
+                            layoutSettings.contactPaneWidth = Math.round(Math.max(200, Math.min(maxW, startWidth + delta)))
+                        }
+                    }
                 }
                 ChatPane {
                     id: chatPane
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                }
+                Rectangle {
+                    id: rightDivider
+                    visible: searchPanel.open
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    color: rightHandle.containsMouse || rightHandle.pressed ? win.ui.accent : win.ui.border
+                    z: 2
+
+                    MouseArea {
+                        id: rightHandle
+                        anchors.centerIn: parent
+                        width: 9
+                        height: parent.height
+                        hoverEnabled: true
+                        cursorShape: Qt.SplitHCursor
+                        property real startX: 0
+                        property int startWidth: 0
+                        onPressed: mouse => {
+                            startX = mapToItem(win.contentItem, mouse.x, 0).x
+                            startWidth = layoutSettings.searchPanelWidth
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed)
+                                return
+                            const x = mapToItem(win.contentItem, mouse.x, 0).x
+                            const rtl = Qt.application.layoutDirection === Qt.RightToLeft
+                            const delta = rtl ? (x - startX) : (startX - x)
+                            const leftReserved = contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth
+                            const maxW = Math.max(220, Math.min(560, win.width - leftReserved - 240))
+                            layoutSettings.searchPanelWidth = Math.round(Math.max(220, Math.min(maxW, startWidth + delta)))
+                        }
+                    }
+                }
+                SearchPanel {
+                    id: searchPanel
+                    visible: open
+                    Layout.preferredWidth: Math.max(220, Math.min(layoutSettings.searchPanelWidth, win.width - (contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth) - 240))
+                    Layout.fillHeight: true
+                    onResultChosen: (peer, messageId, term) => {
+                        backend.openChat(peer)
+                        chatPane.jumpToMessage(messageId, term)
+                    }
                 }
             }
         }

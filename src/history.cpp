@@ -633,6 +633,34 @@ QList<qint64> History::search(const QString &peer, const QString &needle) const 
     return ids;
 }
 
+QList<HistoryEntry> History::searchAll(const QString &needle, int limit) const {
+    QList<HistoryEntry> results;
+    const QString wanted = folded(needle.trimmed());
+    if (!isOpen() || wanted.isEmpty() || limit <= 0)
+        return results;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare(QStringLiteral(
+        "SELECT id, peer, outgoing, body, stamp, sender FROM messages WHERE kind = 'text' ORDER BY stamp DESC, id DESC"));
+    if (query.exec()) {
+        while (query.next()) {
+            const QString body = query.value(3).toString();
+            if (!folded(body).contains(wanted))
+                continue;
+            HistoryEntry entry;
+            entry.id = query.value(0).toLongLong();
+            entry.peer = query.value(1).toString();
+            entry.outgoing = query.value(2).toBool();
+            entry.body = body;
+            entry.stamp = QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong(), QTimeZone::UTC);
+            entry.sender = query.value(5).toString();
+            results << entry;
+            if (results.size() >= limit)
+                break;
+        }
+    }
+    return results;
+}
+
 QList<HistoryEntry> History::since(const QString &peer, const QDateTime &stamp) const {
     QList<HistoryEntry> entries;
     if (!isOpen())

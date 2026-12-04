@@ -3882,6 +3882,32 @@ QVariantList Backend::searchConversation(const QString &text) const {
     return ids;
 }
 
+QVariantList Backend::searchAll(const QString &text) const {
+    QVariantList hits;
+    const auto found = m_history.searchAll(text);
+    for (const HistoryEntry &entry : found) {
+        const QString peerName = m_contacts.nameOf(entry.peer);
+        const QDateTime local = entry.stamp.toLocalTime();
+        const QString day = dayLabel(local.toString(QStringLiteral("yyyy-MM-dd")));
+        const QString time = local.toString(QStringLiteral("HH:mm"));
+        const QString sender = entry.outgoing ? tr("You")
+                             : !entry.sender.isEmpty() ? entry.sender
+                             : peerName;
+        hits << QVariantMap{
+            {QStringLiteral("id"), entry.id},
+            {QStringLiteral("peer"), entry.peer},
+            {QStringLiteral("peerName"), peerName},
+            {QStringLiteral("isRoom"), m_rooms.contains(entry.peer)},
+            {QStringLiteral("outgoing"), entry.outgoing},
+            {QStringLiteral("sender"), sender},
+            {QStringLiteral("body"), entry.body},
+            {QStringLiteral("day"), day},
+            {QStringLiteral("time"), time},
+        };
+    }
+    return hits;
+}
+
 int Backend::revealMessage(qint64 id) {
     const auto &entries = m_messages.entries();
     for (int row = 0; row < entries.size(); ++row)

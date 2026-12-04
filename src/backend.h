@@ -309,6 +309,9 @@ public:
     // oldest first, and the row of one on screen, loading older lines when
     // it's further back than what's shown; -1 when it's gone.
     Q_INVOKABLE QVariantList searchConversation(const QString &text) const;
+    // Searching every conversation (Ctrl+G): newest matches first, with the
+    // conversation's name, sender, body and time for the right sidebar.
+    Q_INVOKABLE QVariantList searchAll(const QString &text) const;
     // What Ctrl+V would bring that isn't text: {kind: "files", paths} for
     // files copied in a file manager, {kind: "image"} for a picture such as
     // a screenshot, or an empty map.

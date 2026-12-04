@@ -3008,6 +3008,43 @@ Window {
         QVERIFY(item(2)->hasFocus());
     }
 
+    void historySearchAllFindsAcrossConversations() {
+        QTemporaryDir dir;
+        History history;
+        QVERIFY(history.open(dir.filePath("history.sqlite")));
+        const QDateTime t1 = QDateTime::fromString("2026-01-01T10:00:00Z", Qt::ISODate);
+        const QDateTime t2 = QDateTime::fromString("2026-01-02T11:00:00Z", Qt::ISODate);
+        const QDateTime t3 = QDateTime::fromString("2026-01-03T12:00:00Z", Qt::ISODate);
+
+        HistoryEntry e1;
+        e1.peer = "ana@example.org";
+        e1.body = "Olá João, tudo bem?";
+        e1.stamp = t1;
+        history.add(e1);
+
+        HistoryEntry e2;
+        e2.peer = "bob@example.org";
+        e2.body = "Nada relacionado";
+        e2.stamp = t2;
+        history.add(e2);
+
+        HistoryEntry e3;
+        e3.peer = "sala@conference.example.org";
+        e3.sender = "Carlos";
+        e3.body = "Avisem o joao sobre a reunião";
+        e3.stamp = t3;
+        history.add(e3);
+
+        const auto hits = history.searchAll("JOAO");
+        QCOMPARE(hits.size(), 2);
+        // Newest first.
+        QCOMPARE(hits.at(0).peer, QString("sala@conference.example.org"));
+        QCOMPARE(hits.at(0).sender, QString("Carlos"));
+        QCOMPARE(hits.at(1).peer, QString("ana@example.org"));
+        QCOMPARE(history.searchAll("joao", 1).size(), 1);
+        QVERIFY(history.searchAll("   ").isEmpty());
+    }
+
 private:
     QObject m_taskContext;
 
