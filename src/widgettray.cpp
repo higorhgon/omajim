@@ -42,6 +42,12 @@ WidgetTray::WidgetTray(Backend *backend, QObject *parent) : QObject(parent) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, &WidgetTray::detectLightTheme);
     detectLightTheme();
 
+    m_blinkTimer.setInterval(600);
+    connect(&m_blinkTimer, &QTimer::timeout, this, [this] {
+        m_blinkUnread = !m_blinkUnread;
+        updateIcon();
+    });
+
     m_icon.setContextMenu(&m_menu);
     // Um clique (ou dois) no ícone mostra ou esconde a janela; o direito abre
     // o menu.
@@ -98,11 +104,9 @@ void WidgetTray::setLightTheme(bool light) {
         updateIcon();
 }
 
-QString WidgetTray::state() const {
+QString WidgetTray::statusState() const {
     if (!m_backend)
         return QStringLiteral("offline");
-    if (m_backend->contacts()->totalUnread() > 0)
-        return QStringLiteral("message-new");
     const QString connection = m_backend->connectionState();
     if (connection == "online")
         return m_backend->status();
@@ -111,6 +115,12 @@ QString WidgetTray::state() const {
     if (m_backend->signedIn() && m_backend->status() != "offline" && !m_backend->errorText().isEmpty())
         return QStringLiteral("error");
     return QStringLiteral("offline");
+}
+
+QString WidgetTray::state() const {
+    if (m_backend && m_backend->contacts()->totalUnread() > 0 && m_blinkUnread)
+        return QStringLiteral("message-new");
+    return statusState();
 }
 
 QString WidgetTray::iconPath() const {
@@ -151,6 +161,16 @@ void WidgetTray::refresh() {
     // aplicativos (que é o que dispara colorSchemeChanged).
     detectLightTheme();
 #endif
+    const bool hasUnread = m_backend && m_backend->contacts()->totalUnread() > 0;
+    if (hasUnread) {
+        if (!m_blinkTimer.isActive()) {
+            m_blinkUnread = true;
+            m_blinkTimer.start();
+        }
+    } else if (m_blinkTimer.isActive() || m_blinkUnread) {
+        m_blinkTimer.stop();
+        m_blinkUnread = false;
+    }
     updateIcon();
 
     QString tip = QStringLiteral("Omajim");
