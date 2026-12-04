@@ -447,6 +447,12 @@ Rectangle {
                     x: parent.width - width
                 }
             }
+            IconButton {
+                iconName: "search"
+                description: qsTr("Search this conversation") + " (Ctrl+F)"
+                checked: searchBar.visible
+                onClicked: searchBar.visible ? pane.closeSearch() : pane.openSearch()
+            }
             // Out of the conversation list, as Ctrl+W and the row's menu do;
             // the history stays.
             IconButton {
