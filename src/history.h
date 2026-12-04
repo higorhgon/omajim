@@ -128,6 +128,9 @@ public:
     // The text lines of a conversation that contain a search, oldest first,
     // ignoring case and accents.
     QList<qint64> search(const QString &peer, const QString &needle) const;
+    // The text lines across every conversation that contain a search, newest
+    // first, ignoring case and accents.
+    QList<HistoryEntry> searchAll(const QString &needle, int limit = 200) const;
     // Every line from a moment on, oldest first, to show an older match.
     QList<HistoryEntry> since(const QString &peer, const QDateTime &stamp) const;
     HistoryEntry byId(qint64 id) const;

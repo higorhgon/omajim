@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // it's with, the messages, and the field to write in.
 Rectangle {
     id: pane
+    clip: true
 
     readonly property var ui: theme.colors
 
@@ -76,13 +77,16 @@ Rectangle {
             messages.clearTextSelection()
             return
         }
-        const row = backend.revealMessage(searchHits[searchIndex])
+        jumpToMessage(searchHits[searchIndex], searchField.text)
+    }
+    function jumpToMessage(id, term) {
+        const row = backend.revealMessage(id)
         if (row < 0)
             return
         messages.showRow(row)
         Qt.callLater(() => {
             const item = messages.itemAtIndex(row)
-            const found = item ? item.findText(searchField.text) : null
+            const found = item && term ? item.findText(term) : null
             if (found)
                 messages.setTextSelection(row, found.start, row, found.end)
         })
@@ -333,6 +337,8 @@ Rectangle {
             pane.searchIndex = -1
             if (backend.currentChat !== "")
                 composer.forceActiveFocus()
+            else
+                pane.forceActiveFocus()
         }
         // An xmpp:…?message link's text, unless something is written already.
         function onComposeRequested(text) {
@@ -348,6 +354,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.centerIn: parent
+        width: Math.max(0, Math.min(parent.width - 48, 360))
         visible: backend.currentChat === ""
         spacing: 8
         AppIcon {
@@ -358,14 +365,18 @@ Rectangle {
             color: pane.ui.border
         }
         Label {
-            Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             text: qsTr("Pick a conversation")
             color: pane.ui.foreground
             font.pixelSize: 16
             font.weight: Font.DemiBold
         }
         Label {
-            Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             text: qsTr("Ctrl+K searches your contacts. ? lists every shortcut.")
             color: pane.ui.muted
         }
