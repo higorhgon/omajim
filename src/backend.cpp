@@ -632,6 +632,28 @@ void Backend::setNotifications(bool on) {
     emit notificationsChanged();
 }
 
+bool Backend::soundOnMessage() const {
+    return m_settings.value("ui/soundOnMessage", false).toBool();
+}
+
+void Backend::setSoundOnMessage(bool on) {
+    if (on == soundOnMessage())
+        return;
+    m_settings.setValue("ui/soundOnMessage", on);
+    emit soundOnMessageChanged();
+}
+
+bool Backend::openOnMessage() const {
+    return m_settings.value("ui/openOnMessage", false).toBool();
+}
+
+void Backend::setOpenOnMessage(bool on) {
+    if (on == openOnMessage())
+        return;
+    m_settings.setValue("ui/openOnMessage", on);
+    emit openOnMessageChanged();
+}
+
 QString Backend::closeAction() const {
     return m_settings.value("ui/closeAction", "tray").toString();
 }
@@ -1507,17 +1529,27 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
         m_contacts.addUnread(entry.peer);
         if (delivery == Delivery::Archived) {
             ++m_archivedUnread;
-        } else if (m_notifier && m_status != "dnd" && notifications()) {
-            const QString name = m_contacts.nameOf(entry.peer);
-            const QString body = entry.kind == "file" ? tr("Wants to send you %1").arg(entry.body)
-                                                      : entry.body.left(200);
+        } else if (m_status != "dnd") {
             // A busy group chat would notify all day; only being named, or
             // a private message, is worth it.
-            if (!m_rooms.contains(entry.peer))
-                notify(entry.peer, name, body);
-            else if (entry.body.contains(roomNickname(entry.peer), Qt::CaseInsensitive) ||
-                     entry.sender.endsWith(tr("(private)")))
-                notify(entry.peer, tr("%1 in %2").arg(entry.sender, name), body);
+            const bool privateMessage = !m_rooms.contains(entry.peer);
+            const bool mention = !privateMessage &&
+                                 (entry.body.contains(roomNickname(entry.peer), Qt::CaseInsensitive) ||
+                                  entry.sender.endsWith(tr("(private)")));
+            if (privateMessage || mention) {
+                if (m_notifier && notifications()) {
+                    const QString name = m_contacts.nameOf(entry.peer);
+                    const QString body = entry.kind == "file" ? tr("Wants to send you %1").arg(entry.body)
+                                                              : entry.body.left(200);
+                    if (privateMessage)
+                        notify(entry.peer, name, body);
+                    else
+                        notify(entry.peer, tr("%1 in %2").arg(entry.sender, name), body);
+                }
+                if (openOnMessage() && !m_windowActive)
+                    emit raiseRequested();
+                emit messageAlerted(soundOnMessage());
+            }
         }
     }
     return entry.id;

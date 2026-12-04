@@ -58,6 +58,7 @@ signals:
     void listChanged();
     void addingChanged();
     void raiseRequested();
+    void messageAlerted(bool playSound);
     // The automatic away times changed, on whichever account.
     void idleTimesChanged();
 

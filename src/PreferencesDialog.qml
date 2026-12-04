@@ -16,6 +16,8 @@ AppDialog {
         awayRow.field.text = backend.awayMinutes
         xaRow.field.text = backend.xaMinutes
         notificationsBox.checked = backend.notifications
+        soundOnMessageBox.checked = backend.soundOnMessage
+        openOnMessageBox.checked = backend.openOnMessage
         textSmileysBox.checked = backend.textSmileys
         readMarkersBox.checked = backend.sendReadMarkers
         closeChoice.value = backend.closeAction
@@ -31,6 +33,8 @@ AppDialog {
         backend.awayMinutes = parseInt(awayRow.field.text)
         backend.xaMinutes = parseInt(xaRow.field.text)
         backend.notifications = notificationsBox.checked
+        backend.soundOnMessage = soundOnMessageBox.checked
+        backend.openOnMessage = openOnMessageBox.checked
         backend.textSmileys = textSmileysBox.checked
         backend.sendReadMarkers = readMarkersBox.checked
         backend.closeAction = closeChoice.value
@@ -202,6 +206,18 @@ AppDialog {
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Notify me of new messages (never while Busy)")
+            }
+            AppCheckBox {
+                id: soundOnMessageBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                text: qsTr("Play a sound when a message arrives")
+            }
+            AppCheckBox {
+                id: openOnMessageBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                text: qsTr("Open the window when a message arrives")
             }
 
             Section { text: qsTr("History on the server").toUpperCase() }

@@ -16,10 +16,13 @@
 #include <windows.h>
 #endif
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QTimer>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -71,12 +74,14 @@ static void adoptDesktopFont() {
 }
 #endif
 
-#ifdef Q_OS_WIN
-// Pisca o botão da janela na barra de tarefas até ela voltar ao foco, como o
-// Pidgin faz via FlashWindowEx.
-static void flashTaskbar(QWindow *window, bool active) {
+// Pisca o botão da janela na barra de tarefas até ela voltar ao foco:
+// FlashWindowEx no Windows (como o Pidgin) e QWindow::alert(0) no Linux/macOS
+// (_NET_WM_STATE_DEMANDS_ATTENTION no X11, como Linux Mint e Xubuntu, e
+// xdg_activation_v1 no Wayland).
+static void alertTaskbar(QWindow *window, bool active) {
     if (!window)
         return;
+#ifdef Q_OS_WIN
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
     if (!hwnd)
         return;
@@ -91,8 +96,53 @@ static void flashTaskbar(QWindow *window, bool active) {
         info.dwFlags = FLASHW_STOP;
     }
     FlashWindowEx(&info);
-}
+#else
+    if (active)
+        window->alert(0);
 #endif
+}
+
+// Som curto do sistema ao receber mensagem (opt-in nas preferências), com um
+// intervalo mínimo para rajadas não empilharem sons.
+static void playNotificationSound() {
+    static QElapsedTimer lastPlayed;
+    if (lastPlayed.isValid() && lastPlayed.elapsed() < 800)
+        return;
+    lastPlayed.restart();
+#ifdef Q_OS_WIN
+    MessageBeep(MB_ICONASTERISK);
+#elif defined(Q_OS_MACOS)
+    QProcess::startDetached(QStringLiteral("/usr/bin/afplay"), {QStringLiteral("/System/Library/Sounds/Glass.aiff")});
+#else
+    const QString canberra = QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"));
+    if (!canberra.isEmpty()) {
+        QProcess::startDetached(canberra, {QStringLiteral("-i"), QStringLiteral("message-new-instant"),
+                                           QStringLiteral("-d"), QStringLiteral("Omajim")});
+        return;
+    }
+    static const QStringList soundCandidates{
+        QStringLiteral("/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"),
+        QStringLiteral("/usr/share/sounds/freedesktop/stereo/message.oga"),
+        QStringLiteral("/usr/share/sounds/freedesktop/stereo/bell.oga"),
+    };
+    QString soundFile;
+    for (const QString &candidate : soundCandidates) {
+        if (QFileInfo::exists(candidate)) {
+            soundFile = candidate;
+            break;
+        }
+    }
+    if (!soundFile.isEmpty()) {
+        for (const char *player : {"paplay", "pw-play"}) {
+            const QString exe = QStandardPaths::findExecutable(QLatin1String(player));
+            if (!exe.isEmpty()) {
+                QProcess::startDetached(exe, {soundFile});
+                return;
+            }
+        }
+    }
+#endif
+}
 
 int main(int argc, char *argv[]) {
     // Omajim draws every control in the Omarchy theme's colors itself; the
@@ -104,7 +154,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
 #endif
     app.setApplicationName("omajim");
-    app.setApplicationVersion("1.1.6");
+    app.setApplicationVersion("1.1.7");
 
     // Matches the window to omajim.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
@@ -212,18 +262,25 @@ int main(int argc, char *argv[]) {
         return 1;
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-#ifdef Q_OS_WIN
     QObject::connect(&notifier, &Notifier::notified, window, [window] {
         if (window->isVisible() && !window->isActive())
-            flashTaskbar(window, true);
+            alertTaskbar(window, true);
+    });
+    QObject::connect(&accounts, &Accounts::messageAlerted, window, [window](bool playSound) {
+        if (playSound)
+            playNotificationSound();
+        if (window->isVisible() && !window->isActive())
+            alertTaskbar(window, true);
     });
     QObject::connect(window, &QWindow::activeChanged, window, [window] {
         if (window->isActive())
-            flashTaskbar(window, false);
+            alertTaskbar(window, false);
     });
-#endif
     auto showWindow = [window] {
-        window->show();
+        if (window->visibility() == QWindow::Minimized)
+            window->showNormal();
+        else
+            window->show();
         window->raise();
         window->requestActivate();
     };
