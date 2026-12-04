@@ -7,6 +7,7 @@
 #include <optional>
 #include <QList>
 #include <QObject>
+#include <QTimer>
 #include <QVariantMap>
 
 class Backend;
@@ -168,6 +169,7 @@ private:
     void registerWithWatcher();
     void setAvailable(bool available);
     void refresh();
+    QString statusState() const;
     // Whether the desktop is in a light theme, where the white icons would
     // vanish: from the portal, or from the Xfce or GTK theme's name.
     void detectLightTheme();
@@ -186,4 +188,6 @@ private:
     // The portal's color-scheme: 0 when the desktop doesn't say (Xfce).
     uint m_portalScheme = 0;
     QFileSystemWatcher m_themeFiles;
+    QTimer m_blinkTimer;
+    bool m_blinkUnread = false;
 };

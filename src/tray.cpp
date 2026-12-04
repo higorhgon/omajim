@@ -218,6 +218,11 @@ Tray::Tray(Backend *backend, QObject *parent, bool exportOnBus)
     connect(&m_menu, &TrayMenu::toggleWindowRequested, this, &Tray::toggleWindowRequested);
     connect(&m_menu, &TrayMenu::quitRequested, this, &Tray::quitRequested);
     connect(&m_menu, &TrayMenu::statusRequested, this, &Tray::statusRequested);
+    m_blinkTimer.setInterval(600);
+    connect(&m_blinkTimer, &QTimer::timeout, this, [this] {
+        m_blinkUnread = !m_blinkUnread;
+        refresh();
+    });
     setBackend(backend);
     m_lastState = state();
 
@@ -417,9 +422,7 @@ void Tray::setIconColor(const QString &color) {
     emit NewIcon();
 }
 
-QString Tray::state() const {
-    if (m_backend->contacts()->totalUnread() > 0)
-        return QStringLiteral("message-new");
+QString Tray::statusState() const {
     const QString connection = m_backend->connectionState();
     if (connection == "online")
         return m_backend->status();
@@ -428,6 +431,12 @@ QString Tray::state() const {
     if (m_backend->signedIn() && m_backend->status() != "offline" && !m_backend->errorText().isEmpty())
         return QStringLiteral("error");
     return QStringLiteral("offline");
+}
+
+QString Tray::state() const {
+    if (m_backend->contacts()->totalUnread() > 0 && m_blinkUnread)
+        return QStringLiteral("message-new");
+    return statusState();
 }
 
 QString Tray::iconName() const {
@@ -501,6 +510,16 @@ void Tray::setBackend(Backend *backend) {
 }
 
 void Tray::refresh() {
+    const bool hasUnread = m_backend->contacts()->totalUnread() > 0;
+    if (hasUnread) {
+        if (!m_blinkTimer.isActive()) {
+            m_blinkUnread = true;
+            m_blinkTimer.start();
+        }
+    } else if (m_blinkTimer.isActive() || m_blinkUnread) {
+        m_blinkTimer.stop();
+        m_blinkUnread = false;
+    }
     const QString current = state();
     if (current == m_lastState)
         return;

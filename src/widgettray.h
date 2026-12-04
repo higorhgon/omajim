@@ -4,6 +4,7 @@
 #include <QMenu>
 #include <QObject>
 #include <QSystemTrayIcon>
+#include <QTimer>
 
 class Backend;
 
@@ -37,6 +38,7 @@ signals:
 private:
     void refresh();
     void updateIcon();
+    QString statusState() const;
     void detectLightTheme();
     void setLightTheme(bool light);
 
@@ -52,4 +54,6 @@ private:
     QString m_iconColor = QStringLiteral("auto");
     QString m_settingsFile;
     QString m_lastIconPath;
+    QTimer m_blinkTimer;
+    bool m_blinkUnread = false;
 };

@@ -2707,6 +2707,10 @@ private slots:
         QCOMPARE(tray.state(), QString("message-new"));
         QCOMPARE(newIcon.count(), 1);
 
+        // Alternates between message-new and the status while unread.
+        QTRY_COMPARE_WITH_TIMEOUT(tray.state(), QString("offline"), 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(tray.state(), QString("message-new"), 1500);
+
         backend.contacts()->clearUnread("bob@example.org");
         QCOMPARE(tray.state(), QString("offline"));
     }
