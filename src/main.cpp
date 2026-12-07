@@ -18,11 +18,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QTimer>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #ifdef Q_OS_ANDROID
+#include <QColor>
+#include <QJniObject>
 #include <QKeyEvent>
 #endif
 #if QT_CONFIG(process)
@@ -79,6 +82,28 @@ static void adoptDesktopFont() {
         return;
     QFont font(name.left(space));
     font.setPointSizeF(size);
+    QGuiApplication::setFont(font);
+}
+#elif defined(Q_OS_ANDROID)
+
+// Adota a fonte padrão e a escala de fonte configuradas no sistema Android.
+static void adoptAndroidFont() {
+    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    font.setStyleHint(QFont::SansSerif);
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid()) {
+        const QJniObject resources = context.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
+        if (resources.isValid()) {
+            const QJniObject config = resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;");
+            if (config.isValid()) {
+                const float scale = config.getField<jfloat>("fontScale");
+                if (scale > 0.5f && scale < 3.0f) {
+                    const double base = font.pointSizeF() > 0 ? font.pointSizeF() : 14.0;
+                    font.setPointSizeF(base * scale);
+                }
+            }
+        }
+    }
     QGuiApplication::setFont(font);
 }
 #endif
@@ -204,6 +229,8 @@ int main(int argc, char *argv[]) {
 
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     adoptDesktopFont();
+#elif defined(Q_OS_ANDROID)
+    adoptAndroidFont();
 #endif
     // The plain Basic style, restyled in QML with the theme's palette, the
     // way Omarchy's own apps (Hype) look.
@@ -226,6 +253,26 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme({}, nullptr, {}, QDir(config).filePath("omajim.conf"));
+#ifdef Q_OS_ANDROID
+    auto syncAndroidBars = [&theme] {
+        const QColor panel(theme.colors().value(QStringLiteral("panel")).toString());
+        if (!panel.isValid())
+            return;
+        const bool isLight = panel.lightnessF() > 0.5;
+        const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid()) {
+            QJniObject::callStaticMethod<void>(
+                "io/github/higorhgon/omajim/OmajimActivity",
+                "applySystemBars",
+                "(Landroid/app/Activity;IZ)V",
+                activity.object<jobject>(),
+                jint(panel.rgba()),
+                jboolean(isLight));
+        }
+    };
+    syncAndroidBars();
+    QObject::connect(&theme, &Theme::changed, &theme, syncAndroidBars);
+#endif
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     WidgetFilePicker filePicker;
 #elif defined(Q_OS_ANDROID)

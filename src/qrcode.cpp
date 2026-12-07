@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QColor>
 #include <QMetaObject>
+#include <QTimer>
 #include <QUrl>
 #include <algorithm>
 #include <array>
@@ -179,6 +180,7 @@ int penaltyScore(const std::vector<uint8_t> &grid, int size) {
 }
 
 QrScanner *g_scanner = nullptr;
+QString g_pendingResult;
 
 } // namespace
 
@@ -417,6 +419,10 @@ QImage QrImageProvider::requestImage(const QString &id, QSize *size, const QSize
 
 QrScanner::QrScanner(QObject *parent) : QObject(parent) {
     g_scanner = this;
+    if (!g_pendingResult.isEmpty()) {
+        const QString pending = std::exchange(g_pendingResult, {});
+        QTimer::singleShot(0, this, [this, pending] { emit scanned(pending); });
+    }
 }
 
 QrScanner::~QrScanner() {
@@ -452,8 +458,10 @@ void QrScanner::scan() {
 }
 
 void QrScanner::deliverResult(const QString &text) {
-    if (!g_scanner)
+    if (!g_scanner) {
+        g_pendingResult = text;
         return;
+    }
     QMetaObject::invokeMethod(g_scanner, [text] {
         if (g_scanner)
             emit g_scanner->scanned(text);

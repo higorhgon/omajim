@@ -33,6 +33,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QUuid>
 
 #include <QXmppAuthenticationError.h>
 #include <QXmppCarbonManagerV2.h>
@@ -802,27 +803,35 @@ static QXmppPresence presenceFor(const QString &status) {
 QString Backend::loginLink() const {
     if (!m_signedIn || m_jid.isEmpty() || m_password.isEmpty())
         return {};
-    QUrl url;
-    url.setScheme(QStringLiteral("omajim"));
-    url.setHost(QStringLiteral("login"));
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("jid"), m_jid);
     query.addQueryItem(QStringLiteral("password"), m_password);
     const QString customHost = host();
     if (!customHost.isEmpty())
         query.addQueryItem(QStringLiteral("host"), customHost);
-    url.setQuery(query);
+    // Uses the GitHub releases URL with credentials in the #fragment:
+    // browsers never send #fragments over HTTP, so scanning without Omajim
+    // installed lands safely on the download page.
+    QUrl url(QStringLiteral("https://github.com/higorhgon/omajim/releases/latest"));
+    url.setFragment(query.toString(QUrl::FullyEncoded), QUrl::StrictMode);
     return url.toString(QUrl::FullyEncoded);
 }
 
 bool Backend::signInWithLink(const QString &uri) {
     const QUrl url(uri.trimmed());
-    if (url.scheme().compare(QLatin1String("omajim"), Qt::CaseInsensitive) != 0
-        || url.host().compare(QLatin1String("login"), Qt::CaseInsensitive) != 0) {
+    const bool isOmajimScheme = url.scheme().compare(QLatin1String("omajim"), Qt::CaseInsensitive) == 0
+                             && url.host().compare(QLatin1String("login"), Qt::CaseInsensitive) == 0;
+    const bool isReleasesUrl = url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0
+                            && url.host().compare(QLatin1String("github.com"), Qt::CaseInsensitive) == 0
+                            && url.path().startsWith(QLatin1String("/higorhgon/omajim/releases"), Qt::CaseInsensitive)
+                            && !url.fragment().isEmpty();
+    if (!isOmajimScheme && !isReleasesUrl) {
         setError(tr("That QR code isn't an Omajim account link."));
         return false;
     }
-    const QUrlQuery query(url);
+    const QUrlQuery query = isReleasesUrl
+        ? QUrlQuery(url.fragment(QUrl::FullyEncoded))
+        : QUrlQuery(url);
     const QString jid = query.queryItemValue(QStringLiteral("jid"), QUrl::FullyDecoded).trimmed();
     const QString password = query.queryItemValue(QStringLiteral("password"), QUrl::FullyDecoded);
     const QString customHost = query.queryItemValue(QStringLiteral("host"), QUrl::FullyDecoded).trimmed();
@@ -1100,7 +1109,19 @@ void Backend::connectTo(const QString &server, int port) {
     QXmppConfiguration configuration;
     configuration.setJid(m_jid);
     configuration.setPassword(m_password);
-    configuration.setResource("omajim");
+    // Unique resource per installation so desktop and mobile can stay connected
+    // to the same XMPP account simultaneously without triggering <conflict/>.
+    QString resource = m_settings.value("account/resource").toString().trimmed();
+    if (resource.isEmpty() || resource == QLatin1String("omajim")) {
+#ifdef Q_OS_ANDROID
+        const QString prefix = QStringLiteral("omajim-android-");
+#else
+        const QString prefix = QStringLiteral("omajim-");
+#endif
+        resource = prefix + QUuid::createUuid().toString(QUuid::Id128).left(6);
+        m_settings.setValue("account/resource", resource);
+    }
+    configuration.setResource(resource);
     configuration.setAutoReconnectionEnabled(true);
     configuration.setCaCertificates(trustedCertificates());
     // Never fall back to an unencrypted stream: the password and every

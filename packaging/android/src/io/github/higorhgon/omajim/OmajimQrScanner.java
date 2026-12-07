@@ -29,6 +29,17 @@ public final class OmajimQrScanner {
         return true;
     }
 
+    public static void handleIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) {
+            return;
+        }
+        String uri = intent.getDataString();
+        if (uri != null && (uri.startsWith("omajim://login?")
+                || uri.startsWith("https://github.com/higorhgon/omajim/releases/latest#"))) {
+            nativeOnResult(uri);
+        }
+    }
+
     public static boolean handleActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode != REQUEST_CODE) {
             return false;

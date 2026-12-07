@@ -118,8 +118,9 @@ Item {
                     placeholderText: qsTr("Address (name@server)")
                     inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
                     onTextChanged: {
-                        if (text.trim().startsWith("omajim://login?")) {
-                            const uri = text.trim()
+                        const uri = text.trim()
+                        if (uri.startsWith("omajim://login?")
+                            || uri.startsWith("https://github.com/higorhgon/omajim/releases/latest#")) {
                             text = ""
                             backend.signInWithLink(uri)
                         }
