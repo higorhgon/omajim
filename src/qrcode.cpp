@@ -289,11 +289,14 @@ QImage QrCode::encode(const QString &text, int scale, int quietZone) {
         setFunc(i, 6, (i % 2) == 0);
     }
 
-    // Alignment patterns.
+    // Alignment patterns (skip only the 3 corners occupied by finder patterns;
+    // centers along row/col 6 overlap the timing pattern and must still be drawn).
     const auto centers = alignmentCenters(spec->version);
     for (int r : centers) {
         for (int c : centers) {
-            if (func[r * n + c])
+            if ((r == centers.front() && c == centers.front())
+                || (r == centers.front() && c == centers.back())
+                || (r == centers.back() && c == centers.front()))
                 continue;
             for (int dr = -2; dr <= 2; ++dr) {
                 for (int dc = -2; dc <= 2; ++dc) {
