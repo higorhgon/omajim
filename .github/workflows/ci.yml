@@ -39,3 +39,9 @@ jobs:
     uses: ./.github/workflows/macos.yml
     with:
       empacotar: false
+
+  # Compila o APK arm64-v8a do Android, sem subir artefato (isso fica só no release.yml).
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      empacotar: false
