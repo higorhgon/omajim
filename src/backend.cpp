@@ -763,7 +763,7 @@ void Backend::setWindowActive(bool active) {
         return;
     m_windowActive = active;
     if (active && !m_currentChat.isEmpty()) {
-        m_contacts.clearUnread(m_currentChat);
+        clearUnread(m_currentChat);
         markRead(m_currentChat);
     }
     emit windowActiveChanged();
@@ -1130,6 +1130,12 @@ void Backend::openHistory() {
     const QStringList open = m_history.openChats();
     for (const QString &jid : open)
         openConversation(jid);
+    const auto unread = m_history.unreadCounts();
+    for (auto it = unread.cbegin(); it != unread.cend(); ++it) {
+        if (!m_contacts.isOpen(it.key()))
+            openConversation(it.key());
+        m_contacts.setUnread(it.key(), it.value());
+    }
     // Closed conversations stay findable, even with people not in the roster.
     const QStringList known = m_history.knownChats();
     for (const QString &jid : known)
@@ -1527,6 +1533,7 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
         return entry.id;
     if (entry.peer != m_currentChat || !m_windowActive) {
         m_contacts.addUnread(entry.peer);
+        m_history.setUnread(entry.peer, m_contacts.contact(entry.peer).unread);
         if (delivery == Delivery::Archived) {
             ++m_archivedUnread;
         } else if (m_status != "dnd") {
@@ -1788,7 +1795,7 @@ void Backend::openChat(const QString &jid) {
     // The one open already stays as it is, scrolled to its end.
     if (bare == m_currentChat) {
         if (m_windowActive)
-            m_contacts.clearUnread(bare);
+            clearUnread(bare);
         markRead(bare);
         emit currentChatReselected();
         return;
@@ -1810,7 +1817,7 @@ void Backend::openChat(const QString &jid) {
         decorate(entry);
     }
     if (m_windowActive)
-        m_contacts.clearUnread(bare);
+        clearUnread(bare);
     markRead(bare);
     if (m_rooms.contains(bare))
         enterRoom(bare);
@@ -2040,6 +2047,11 @@ void Backend::setSendReadMarkers(bool on) {
         return;
     m_settings.setValue("ui/readMarkers", on);
     emit sendReadMarkersChanged();
+}
+
+void Backend::clearUnread(const QString &peer) {
+    m_contacts.clearUnread(peer);
+    m_history.setUnread(peer, 0);
 }
 
 void Backend::markRead(const QString &peer) {
@@ -2714,6 +2726,7 @@ void Backend::leaveRoom(const QString &jid) {
     m_rejoinPending.remove(jid);
     m_rejoinAttempts.remove(jid);
     m_bookmarks->removeBookmark(jid);
+    m_history.setUnread(jid, 0);
     m_history.setChatOpen(jid, false);
     m_contacts.remove(jid);
     if (jid == m_currentChat)
@@ -3510,6 +3523,7 @@ void Backend::closeConversation(const QString &jid) {
     const QString bare = normalizedJid(jid);
     if (bare.isEmpty())
         return;
+    clearUnread(bare);
     m_history.setChatOpen(bare, false);
     m_contacts.setOpen(bare, false);
     if (bare == m_currentChat)

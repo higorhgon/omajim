@@ -105,7 +105,8 @@ bool History::open(const QString &path) {
                                " subscription TEXT,"
                                " approved INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)") &&
-                    query.exec("CREATE TABLE IF NOT EXISTS chats (peer TEXT PRIMARY KEY, open INTEGER NOT NULL)") &&
+                    query.exec("CREATE TABLE IF NOT EXISTS chats (peer TEXT PRIMARY KEY, open INTEGER NOT NULL,"
+                               " unread INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS aliases (jid TEXT PRIMARY KEY, alias TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS drafts (peer TEXT PRIMARY KEY, runs TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS reactions (peer TEXT NOT NULL, message_id TEXT NOT NULL,"
@@ -138,6 +139,16 @@ bool History::open(const QString &path) {
             db.close();
             return false;
         }
+    }
+    QStringList chatColumns;
+    query.exec("PRAGMA table_info(chats)");
+    while (query.next())
+        chatColumns << query.value(1).toString();
+    if (!chatColumns.contains("unread") &&
+        !query.exec("ALTER TABLE chats ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")) {
+        m_error = query.lastError().text();
+        db.close();
+        return false;
     }
     m_error.clear();
     return true;
@@ -489,9 +500,38 @@ void History::setChatOpen(const QString &peer, bool open) {
     if (!isOpen())
         return;
     QSqlQuery query(QSqlDatabase::database(m_connection));
-    query.prepare("INSERT OR REPLACE INTO chats (peer, open) VALUES (?, ?)");
+    query.prepare("INSERT INTO chats (peer, open) VALUES (?, ?)"
+                  " ON CONFLICT(peer) DO UPDATE SET open = excluded.open");
     query.addBindValue(peer);
     query.addBindValue(open ? 1 : 0);
+    query.exec();
+}
+
+QHash<QString, int> History::unreadCounts() const {
+    QHash<QString, int> counts;
+    if (!isOpen())
+        return counts;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    if (query.exec("SELECT peer, unread FROM chats WHERE unread > 0"))
+        while (query.next())
+            counts.insert(query.value(0).toString(), query.value(1).toInt());
+    return counts;
+}
+
+void History::setUnread(const QString &peer, int count) {
+    if (!isOpen() || peer.isEmpty())
+        return;
+    const int value = qMax(0, count);
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    if (value == 0) {
+        query.prepare("UPDATE chats SET unread = 0 WHERE peer = ?");
+        query.addBindValue(peer);
+    } else {
+        query.prepare("INSERT INTO chats (peer, open, unread) VALUES (?, 1, ?)"
+                      " ON CONFLICT(peer) DO UPDATE SET unread = excluded.unread");
+        query.addBindValue(peer);
+        query.addBindValue(value);
+    }
     query.exec();
 }
 

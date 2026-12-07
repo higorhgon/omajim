@@ -523,6 +523,7 @@ private:
     void setSendState(qint64 id, int state);
     void sendPending();
     void markRead(const QString &peer);
+    void clearUnread(const QString &peer);
     void reportModeration(QXmppTask<QXmpp::Result<>> &&task, const QString &what);
     QHash<QString, QString> receivedSmileys(const QXmppMessage &message, const QString &body);
     void fetchSmileys(const HistoryEntry &entry, const QString &from);

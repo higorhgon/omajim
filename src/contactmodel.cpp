@@ -248,6 +248,16 @@ void ContactModel::addUnread(const QString &jid) {
     emit totalUnreadChanged();
 }
 
+void ContactModel::setUnread(const QString &jid, int count) {
+    auto it = m_contacts.find(jid);
+    const int value = qMax(0, count);
+    if (it == m_contacts.end() || it->unread == value)
+        return;
+    it->unread = value;
+    refreshRow(jid);
+    emit totalUnreadChanged();
+}
+
 void ContactModel::clearUnread(const QString &jid) {
     auto it = m_contacts.find(jid);
     if (it == m_contacts.end() || it->unread == 0)

@@ -123,6 +123,9 @@ public:
     // Everyone with a conversation here, open or closed, for searching.
     QStringList knownChats() const;
     void setChatOpen(const QString &peer, bool open);
+    // Unread message counts per conversation, kept across restarts.
+    QHash<QString, int> unreadCounts() const;
+    void setUnread(const QString &peer, int count);
     // The newest line of a conversation; id 0 when there's none.
     HistoryEntry lastLine(const QString &peer) const;
     // The text lines of a conversation that contain a search, oldest first,

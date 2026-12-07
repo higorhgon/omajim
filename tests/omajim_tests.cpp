@@ -3045,6 +3045,77 @@ Window {
         QVERIFY(history.searchAll("   ").isEmpty());
     }
 
+    void unreadCountsPersistInHistory() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("history.sqlite");
+        {
+            History history;
+            QVERIFY(history.open(path));
+            history.setChatOpen("bob@example.org", true);
+            history.setUnread("bob@example.org", 3);
+            history.setUnread("ana@example.org", 1);
+            // Toggling open keeps unread intact.
+            history.setChatOpen("bob@example.org", true);
+            // Clearing an unknown peer must not create an open chat.
+            history.setUnread("ghost@example.org", 0);
+            QVERIFY(!history.isKnownChat("ghost@example.org"));
+        }
+        {
+            History reopened;
+            QVERIFY(reopened.open(path));
+            const auto counts = reopened.unreadCounts();
+            QCOMPARE(counts.size(), 2);
+            QCOMPARE(counts.value("bob@example.org"), 3);
+            QCOMPARE(counts.value("ana@example.org"), 1);
+
+            reopened.setUnread("bob@example.org", 0);
+            QCOMPARE(reopened.unreadCounts().size(), 1);
+            QVERIFY(!reopened.unreadCounts().contains("bob@example.org"));
+        }
+    }
+
+    void unreadCountsSurviveRestart() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        {
+            Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+            backend.setStatus("offline");
+            backend.signIn("alice@example.org", "secret", "127.0.0.1:1", true);
+            QVERIFY(backend.signedIn());
+        }
+        {
+            History history;
+            QVERIFY(history.open(dir.filePath("data/accounts/alice@example.org/history.sqlite")));
+            HistoryEntry entry;
+            entry.peer = "bob@example.org";
+            entry.body = "oi, viu isso?";
+            entry.stamp = QDateTime::fromString("2026-12-07T10:00:00Z", Qt::ISODate);
+            history.add(entry);
+            history.setChatOpen("bob@example.org", true);
+            history.setUnread("bob@example.org", 2);
+        }
+        {
+            Backend restarted(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+            restarted.setStatus("offline");
+            restarted.start();
+            QCOMPARE(restarted.contacts()->totalUnread(), 2);
+            QCOMPARE(restarted.contacts()->contact("bob@example.org").unread, 2);
+            QVERIFY(restarted.contacts()->isOpen("bob@example.org"));
+
+            // Reading the conversation clears the persisted unread count.
+            restarted.setWindowActive(true);
+            restarted.openChat("bob@example.org");
+            QCOMPARE(restarted.contacts()->totalUnread(), 0);
+        }
+        {
+            Backend afterRead(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+            afterRead.setStatus("offline");
+            afterRead.start();
+            QCOMPARE(afterRead.contacts()->totalUnread(), 0);
+            QCOMPARE(afterRead.contacts()->contact("bob@example.org").unread, 0);
+        }
+    }
+
 private:
     QObject m_taskContext;
 

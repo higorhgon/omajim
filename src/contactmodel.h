@@ -97,6 +97,7 @@ public:
     QString nameOf(const QString &jid) const;
     bool isOpen(const QString &jid) const { return m_contacts.value(jid).open; }
     void addUnread(const QString &jid);
+    void setUnread(const QString &jid, int count);
     void clearUnread(const QString &jid);
 
     bool contains(const QString &jid) const { return m_contacts.contains(jid); }
