@@ -50,7 +50,12 @@ cd "$BUILD_DIR"
 make -j"$(nproc)"
 make INSTALL_ROOT="$BUILD_DIR/android-build" install
 
-ANDROID_PLATFORM="$(basename "$(ls -d "$ANDROID_SDK_ROOT"/platforms/android-3[6-9]* "$ANDROID_SDK_ROOT"/platforms/android-* 2>/dev/null | sort -V | tail -n 1)")"
+# Prefer stable android-36 (required by androidx.core 1.17.0); avoid preview/DEV SDKs like android-37.
+if [ -d "$ANDROID_SDK_ROOT/platforms/android-36" ]; then
+    ANDROID_PLATFORM="android-36"
+else
+    ANDROID_PLATFORM="$(basename "$(ls -d "$ANDROID_SDK_ROOT"/platforms/android-3[56]* "$ANDROID_SDK_ROOT"/platforms/android-* 2>/dev/null | sort -V | tail -n 1)")"
+fi
 
 "$QT_HOST_PATH/bin/androiddeployqt" \
     --input "$BUILD_DIR/android-omajim-deployment-settings.json" \
