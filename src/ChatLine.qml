@@ -245,7 +245,7 @@ Item {
                 Layout.preferredHeight: Math.round(sourceSize.height * fit)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
-                mipmap: true
+                mipmap: Qt.platform.os !== "android"
             }
 
             // Escaped and linkified in C++; a link opens in the browser.
@@ -292,7 +292,7 @@ Item {
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     smooth: true
-                    mipmap: true
+                    mipmap: Qt.platform.os !== "android"
                     TapHandler { onTapped: backend.openFile(line.localPath) }
                 }
 

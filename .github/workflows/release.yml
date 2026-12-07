@@ -32,14 +32,17 @@ jobs:
   macos:
     uses: ./.github/workflows/macos.yml
 
+  android:
+    uses: ./.github/workflows/android.yml
+
   publicar:
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, android]
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: omajim-*-x64
+          pattern: omajim-*
           path: dist
           merge-multiple: true
 

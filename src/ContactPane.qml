@@ -497,10 +497,13 @@ Rectangle {
                 focusPolicy: Qt.NoFocus
                 leftPadding: 20
                 rightPadding: 16
+                topPadding: 0
+                bottomPadding: 0
                 onClicked: {
                     backend.openChat(jid)
                     search.text = ""
                 }
+                onPressAndHold: contactMenu.popup()
 
                 background: Rectangle {
                     color: row.selected ? pane.ui.selection
@@ -508,6 +511,7 @@ Rectangle {
                 }
 
                 TapHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     acceptedButtons: Qt.RightButton
                     onTapped: contactMenu.popup()
                 }

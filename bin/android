@@ -1,0 +1,63 @@
+#!/bin/sh
+set -eu
+
+ABI="${1:-arm64-v8a}"
+case "$ABI" in
+    x86_64)    QT_ANDROID_DIR="$HOME/Qt/6.12.1/android_x86_64" ;;
+    arm64-v8a) QT_ANDROID_DIR="$HOME/Qt/6.12.1/android_arm64_v8a" ;;
+    *)
+        echo "Usage: $0 [arm64-v8a|x86_64]" >&2
+        exit 1
+        ;;
+esac
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}"
+export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
+export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)}"
+export QT_HOST_PATH="${QT_HOST_PATH:-$HOME/Qt/6.12.1/gcc_64}"
+export ANDROID_OPENSSL_ROOT="${ANDROID_OPENSSL_ROOT:-$HOME/Qt/deps/android_openssl/ssl_3}"
+export QXMPP_ROOT="${QXMPP_ROOT:-$HOME/Qt/deps/qxmpp-android-$ABI}"
+
+if [ ! -f "$QXMPP_ROOT/lib/libQXmppQt6.so" ]; then
+    echo "Cross-compiling QXmpp for $ABI..."
+    rm -rf "$HOME/Qt/deps/build-qxmpp-$ABI"
+    "$QT_ANDROID_DIR/bin/qt-cmake" \
+        -S "$HOME/Qt/deps/qxmpp" \
+        -B "$HOME/Qt/deps/build-qxmpp-$ABI" \
+        -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$QXMPP_ROOT" \
+        -DANDROID_ABI="$ABI" \
+        -DANDROID_PLATFORM=android-28 \
+        -DBUILD_DOCUMENTATION=OFF \
+        -DBUILD_EXAMPLES=OFF \
+        -DBUILD_TESTS=OFF \
+        -DWITH_GSTREAMER=OFF \
+        -DBUILD_SHARED=ON
+    cmake --build "$HOME/Qt/deps/build-qxmpp-$ABI" -j"$(nproc)"
+    cmake --install "$HOME/Qt/deps/build-qxmpp-$ABI"
+fi
+
+BUILD_DIR="$ROOT/build/android-$ABI"
+mkdir -p "$BUILD_DIR"
+cd "$BUILD_DIR"
+
+"$QT_ANDROID_DIR/bin/qmake" "$ROOT/omajim.pro" \
+    -spec android-clang \
+    ANDROID_ABIS="$ABI"
+make -j"$(nproc)"
+make INSTALL_ROOT="$BUILD_DIR/android-build" install
+
+ANDROID_PLATFORM="$(basename "$(ls -d "$ANDROID_SDK_ROOT"/platforms/android-3[6-9]* "$ANDROID_SDK_ROOT"/platforms/android-* 2>/dev/null | sort -V | tail -n 1)")"
+
+"$QT_HOST_PATH/bin/androiddeployqt" \
+    --input "$BUILD_DIR/android-omajim-deployment-settings.json" \
+    --output "$BUILD_DIR/android-build" \
+    --android-platform "$ANDROID_PLATFORM" \
+    --jdk "$JAVA_HOME" \
+    --gradle
+
+APK="$BUILD_DIR/android-build/build/outputs/apk/debug/android-build-debug.apk"
+echo "Built $APK"

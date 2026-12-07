@@ -10,7 +10,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#if QT_CONFIG(process)
 #include <QProcess>
+#endif
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVersionNumber>
@@ -29,7 +31,7 @@ static Updater::Kind detectKind() {
     // The installer leaves its uninstaller next to the program.
     return QFile::exists(QCoreApplication::applicationDirPath() + "/unins000.exe")
                ? Updater::Kind::WindowsInstalled : Updater::Kind::WindowsPortable;
-#elif defined(Q_OS_LINUX)
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     // The AppImage runtime says where the image is; a package doesn't.
     const QString image = qEnvironmentVariable("APPIMAGE");
     return !image.isEmpty() && QFileInfo(image).isFile() ? Updater::Kind::AppImage : Updater::Kind::None;
@@ -283,8 +285,10 @@ void Updater::install(const QString &file) {
         }
         // Started again once this one is gone, or it would just bring this
         // window forward.
+#if QT_CONFIG(process)
         QProcess::startDetached("/bin/sh", {"-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"",
                                             "sh", pid, image});
+#endif
         emit restartRequested();
         return;
     }

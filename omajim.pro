@@ -1,6 +1,6 @@
 QT += core gui network xml sql qml quick quickcontrols2
 # No Windows e no macOS, bandeja e diálogo de arquivos vêm do QtWidgets.
-linux: QT += dbus
+linux:!android: QT += dbus
 win32|macx: QT += widgets svg
 
 CONFIG += c++20 release
@@ -25,6 +25,7 @@ HEADERS += \
     src/history.h \
     src/linkhints.h \
     src/messagemodel.h \
+    src/qrcode.h \
     src/richtext.h \
     src/rosterstore.h \
     src/smileys.h \
@@ -47,6 +48,7 @@ SOURCES += \
     src/history.cpp \
     src/linkhints.cpp \
     src/messagemodel.cpp \
+    src/qrcode.cpp \
     src/richtext.cpp \
     src/rosterstore.cpp \
     src/smileys.cpp \
@@ -60,7 +62,7 @@ RESOURCES += src/resources.qrc src/themes.qrc
 # A mesma interface sobre as APIs de cada sistema.
 HEADERS += src/idlemonitor.h src/instance.h src/notifier.h src/secretstore.h
 
-linux {
+linux:!android {
 HEADERS += src/omarchyplugin.h src/portalfilepicker.h src/tray.h
 RESOURCES += src/omarchy.qrc
 SOURCES += src/instance.cpp src/notifier.cpp src/omarchyplugin.cpp src/portalfilepicker.cpp src/secretstore.cpp src/tray.cpp
@@ -107,4 +109,21 @@ LIBS += -ladvapi32 -luser32 -lshell32
 RC_ICONS = packaging/windows/omajim.ico
 CONFIG += windows
 CONFIG -= console
+}
+
+android {
+HEADERS += src/androidfilepicker.h src/androidtray.h
+SOURCES += src/androidfilepicker.cpp src/idlemonitor_android.cpp src/instance_android.cpp src/notifier_android.cpp src/secretstore_android.cpp
+ANDROID_PACKAGE_SOURCE_DIR = $$PWD/packaging/android
+ANDROID_PACKAGE_NAME = io.github.higorhgon.omajim
+ANDROID_VERSION_NAME = 1.1.11
+ANDROID_VERSION_CODE = 10111
+ANDROID_MIN_SDK_VERSION = 28
+ANDROID_TARGET_SDK_VERSION = 35
+ANDROID_OPENSSL_ROOT = $$(ANDROID_OPENSSL_ROOT)
+!isEmpty(ANDROID_OPENSSL_ROOT) {
+    ANDROID_EXTRA_LIBS += \
+        $$ANDROID_OPENSSL_ROOT/$$ANDROID_TARGET_ARCH/libcrypto_3.so \
+        $$ANDROID_OPENSSL_ROOT/$$ANDROID_TARGET_ARCH/libssl_3.so
+}
 }

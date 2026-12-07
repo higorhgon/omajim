@@ -21,6 +21,8 @@ public:
     bool available() const {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         return m_dispatch.isActive();
+#elif defined(Q_OS_ANDROID)
+        return false;
 #else
         return m_notifier != nullptr;
 #endif

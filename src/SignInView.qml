@@ -55,14 +55,31 @@ Item {
         function onAddingChanged() { if (view.visible) view.fill() }
         function onCurrentChanged() { if (view.visible) view.fill() }
     }
+    Connections {
+        target: qrScanner
+        function onScanned(data) {
+            if (view.visible)
+                backend.signInWithLink(data)
+        }
+    }
 
-    Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(420, parent.width - 48)
-        height: form.implicitHeight + 48
-        radius: theme.radius
-        color: view.ui.panel
-        border.color: view.ui.border
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        clip: true
+        contentWidth: width
+        contentHeight: Math.max(height, card.height + 32)
+        boundsBehavior: Flickable.StopAtBounds
+
+        Rectangle {
+            id: card
+            x: Math.round((flick.width - width) / 2)
+            y: Math.round(Math.max(16, (flick.height - height) / 2))
+            width: Math.min(420, flick.width - 32)
+            height: form.implicitHeight + 48
+            radius: theme.radius
+            color: view.ui.panel
+            border.color: view.ui.border
 
         ColumnLayout {
             id: form
@@ -100,6 +117,13 @@ Item {
                     Layout.fillWidth: true
                     placeholderText: qsTr("Address (name@server)")
                     inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
+                    onTextChanged: {
+                        if (text.trim().startsWith("omajim://login?")) {
+                            const uri = text.trim()
+                            text = ""
+                            backend.signInWithLink(uri)
+                        }
+                    }
                     onAccepted: passwordField.forceActiveFocus()
                 }
                 AppTextField {
@@ -128,6 +152,11 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 AppButton {
+                    visible: qrScanner.available && !view.passwordOnly
+                    text: qsTr("Scan QR")
+                    onClicked: qrScanner.scan()
+                }
+                AppButton {
                     visible: view.passwordOnly
                     text: qsTr("Other details")
                     onClicked: {
@@ -150,5 +179,6 @@ Item {
                 }
             }
         }
+    }
     }
 }

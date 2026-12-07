@@ -8,14 +8,41 @@ ApplicationWindow {
     id: win
     width: 1100
     height: 720
-    minimumWidth: 720
-    minimumHeight: 480
+    minimumWidth: Qt.platform.os === "android" ? 0 : 720
+    minimumHeight: Qt.platform.os === "android" ? 0 : 480
+    readonly property bool compact: width < 600
+    readonly property bool showShortcuts: Qt.platform.os !== "android" || !compact
+    property bool mobileChatOpen: false
+    readonly property bool inCompactChat: compact && backend.signedIn && backend.currentChat !== "" && mobileChatOpen
+    function closeCompactChat() {
+        mobileChatOpen = false
+        Qt.inputMethod.hide()
+    }
+    function handleAndroidBack() {
+        for (const d of [preferencesDialog, accountsDialog, roomSettingsDialog, addContactDialog, joinRoomDialog]) {
+            if (d && d.visible) {
+                d.close()
+                Qt.inputMethod.hide()
+                return true
+            }
+        }
+        if (win.compact && searchPanel.open) {
+            searchPanel.open = false
+            Qt.inputMethod.hide()
+            return true
+        }
+        if (win.inCompactChat) {
+            win.closeCompactChat()
+            return true
+        }
+        return false
+    }
     visible: true
     title: accounts.totalUnread > 0 ? "(%1) Omajim".arg(accounts.totalUnread) : "Omajim"
 
     // The whole window takes the Omarchy theme's palette, as Hype does.
     readonly property var ui: theme.colors
-    readonly property int inset: 20
+    readonly property int inset: compact ? 12 : 20
     // Under Omarchy's Glassy or Transparent windows the window's surfaces are see-through (glassPanel,
     // glassBackground) and Hyprland blurs the desktop behind them. Each part of
     // the window carries its own glass (the top bar, the sidebar, the
@@ -42,7 +69,9 @@ ApplicationWindow {
 
     Settings {
         id: layoutSettings
-        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/omajim/omajim.conf"
+        location: (Qt.platform.os === "android"
+            ? StandardPaths.writableLocation(StandardPaths.AppConfigLocation)
+            : StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/omajim") + "/omajim.conf"
         category: "layout"
         property int contactPaneWidth: 300
         property int searchPanelWidth: 320
@@ -78,6 +107,17 @@ ApplicationWindow {
     // action_on_close: to the tray (connected in the background, like other
     // chat apps), minimized, or quit. Ctrl+Q always quits.
     onClosing: close => {
+        if (Qt.platform.os === "android" && win.compact && searchPanel.open) {
+            close.accepted = false
+            searchPanel.open = false
+            Qt.inputMethod.hide()
+            return
+        }
+        if (Qt.platform.os === "android" && win.inCompactChat) {
+            close.accepted = false
+            win.closeCompactChat()
+            return
+        }
         if (backend.closeAction === "minimize") {
             close.accepted = false
             win.showMinimized()
@@ -112,6 +152,17 @@ ApplicationWindow {
     // address (and the room's password) already filled in.
     Connections {
         target: backend
+        function onCurrentChatChanged() {
+            win.mobileChatOpen = backend.currentChat !== ""
+        }
+        function onCurrentChatReselected() {
+            if (backend.currentChat !== "")
+                win.mobileChatOpen = true
+        }
+        function onSignedInChanged() {
+            if (!backend.signedIn)
+                win.mobileChatOpen = false
+        }
         function onJoinRoomRequested(jid, password) {
             joinRoomDialog.preset = {jid: jid, password: password}
             joinRoomDialog.open()
@@ -214,7 +265,8 @@ ApplicationWindow {
 
     header: ToolBar {
         id: topBar
-        height: 60
+        visible: !win.inCompactChat
+        height: visible ? 60 : 0
         background: Rectangle {
             color: win.ui.glassPanel
             Rectangle {
@@ -228,6 +280,7 @@ ApplicationWindow {
 
         Label {
             id: logo
+            visible: !(win.compact && backend.signedIn && accounts.list.length > 0)
             anchors.left: parent.left
             anchors.leftMargin: win.inset
             anchors.verticalCenter: parent.verticalCenter
@@ -237,11 +290,11 @@ ApplicationWindow {
             color: logoHover.hovered ? win.ui.accentHover : win.ui.accent
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Keyboard shortcuts")
-            ToolTip.visible: logoHover.hovered
+            ToolTip.visible: win.showShortcuts && logoHover.hovered
             ToolTip.delay: 400
             ToolTip.text: qsTr("Keyboard shortcuts (?)")
-            HoverHandler { id: logoHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: shortcutsOverlay.open() }
+            HoverHandler { id: logoHover; cursorShape: win.showShortcuts ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            TapHandler { enabled: win.showShortcuts; onTapped: shortcutsOverlay.open() }
         }
 
         // The account on screen, in the middle like Hype's deck title; a
@@ -250,11 +303,16 @@ ApplicationWindow {
         ItemDelegate {
             id: accountButton
             visible: accounts.list.length > 0
-            readonly property real room: Math.max(0, topBar.width - 2 * (Math.max(actions.width, logo.width) + win.inset + 20))
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, room)
-            height: 36
-            leftPadding: 12
+            clip: true
+            readonly property real desktopRoom: Math.max(0, topBar.width - 2 * (Math.max(actions.width, logo.width) + win.inset + 20))
+            readonly property real compactRoom: Math.max(0, (actions.visible ? actions.x - 8 : topBar.width - win.inset) - win.inset)
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.horizontalCenter: win.compact ? undefined : parent.horizontalCenter
+            anchors.left: win.compact ? parent.left : undefined
+            anchors.leftMargin: win.compact ? win.inset : 0
+            width: Math.min(implicitWidth, win.compact ? compactRoom : desktopRoom)
+            height: 40
+            leftPadding: win.compact ? 4 : 12
             rightPadding: 8
             // The style's own vertical padding would push the row off center.
             topPadding: 0
@@ -485,7 +543,19 @@ ApplicationWindow {
                     id: moreMenu
                     objectName: "moreMenu"
                     AppMenuItem { text: qsTr("Preferences…"); hint: "Ctrl+,"; onTriggered: preferencesDialog.open() }
-                    AppMenuItem { text: qsTr("Keyboard shortcuts"); hint: "?"; onTriggered: shortcutsOverlay.open() }
+                    AppMenuItem {
+                        visible: Qt.platform.os !== "android" && backend.signedIn
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Connect mobile (QR code)…")
+                        onTriggered: mobileQrDialog.open()
+                    }
+                    AppMenuItem {
+                        visible: win.showShortcuts
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Keyboard shortcuts")
+                        hint: "?"
+                        onTriggered: shortcutsOverlay.open()
+                    }
                     AppMenuSeparator {}
                     AppMenuItem { text: qsTr("Quit"); hint: "Ctrl+Q"; destructive: true; onTriggered: win.quit() }
                 }
@@ -639,6 +709,7 @@ ApplicationWindow {
 
                 ContactPane {
                     id: contactPane
+                    visible: !win.inCompactChat && !(win.compact && searchPanel.open)
                     clip: true
                     onAliasRequested: (jid, alias, rosterName) => {
                         aliasDialog.jid = jid
@@ -646,13 +717,15 @@ ApplicationWindow {
                         aliasField.text = alias
                         aliasDialog.open()
                     }
-                    Layout.preferredWidth: collapsed
-                        ? 68
+                    Layout.fillWidth: win.compact
+                    Layout.preferredWidth: win.compact ? -1
+                        : collapsed ? 68
                         : Math.max(200, Math.min(layoutSettings.contactPaneWidth, win.width - (searchPanel.open ? layoutSettings.searchPanelWidth : 0) - 240))
                     Layout.fillHeight: true
                 }
                 Rectangle {
                     id: leftDivider
+                    visible: !win.compact
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
                     color: leftHandle.containsMouse || leftHandle.pressed ? win.ui.accent : win.ui.border
@@ -686,12 +759,13 @@ ApplicationWindow {
                 }
                 ChatPane {
                     id: chatPane
+                    visible: (!win.compact || win.inCompactChat) && !(win.compact && searchPanel.open)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
                 Rectangle {
                     id: rightDivider
-                    visible: searchPanel.open
+                    visible: searchPanel.open && !win.compact
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
                     color: rightHandle.containsMouse || rightHandle.pressed ? win.ui.accent : win.ui.border
@@ -725,9 +799,13 @@ ApplicationWindow {
                 SearchPanel {
                     id: searchPanel
                     visible: open
-                    Layout.preferredWidth: Math.max(220, Math.min(layoutSettings.searchPanelWidth, win.width - (contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth) - 240))
+                    Layout.fillWidth: win.compact
+                    Layout.preferredWidth: win.compact ? -1
+                        : Math.max(220, Math.min(layoutSettings.searchPanelWidth, win.width - (contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth) - 240))
                     Layout.fillHeight: true
                     onResultChosen: (peer, messageId, term) => {
+                        if (win.compact)
+                            searchPanel.open = false
                         backend.openChat(peer)
                         chatPane.jumpToMessage(messageId, term)
                     }
@@ -745,6 +823,65 @@ ApplicationWindow {
 
         AccountsDialog {
             id: accountsDialog
+        }
+
+        AppDialog {
+            id: mobileQrDialog
+            title: qsTr("Connect mobile")
+            subtitle: qsTr("Scan this QR code in Omajim on your phone to sign in as %1.").arg(backend.jid)
+            showCancel: false
+            acceptText: qsTr("Close")
+            property string link: ""
+            property bool copied: false
+            onAboutToShow: {
+                link = backend.loginLink()
+                copied = false
+            }
+            onClosed: link = ""
+
+            Rectangle {
+                visible: mobileQrDialog.link !== ""
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: 244
+                implicitHeight: 244
+                radius: Math.max(8, theme.radius)
+                color: "white"
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 220
+                    height: 220
+                    smooth: false
+                    cache: false
+                    source: mobileQrDialog.link !== ""
+                            ? "image://qr/" + encodeURIComponent(mobileQrDialog.link) : ""
+                }
+            }
+            Label {
+                visible: mobileQrDialog.link === ""
+                Layout.fillWidth: true
+                text: qsTr("Sign in with a password first to generate a mobile link.")
+                color: win.ui.muted
+                wrapMode: Text.Wrap
+            }
+            Label {
+                visible: mobileQrDialog.link !== ""
+                Layout.fillWidth: true
+                text: qsTr("Keep this QR code private — it contains your account password.")
+                color: win.ui.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            AppButton {
+                visible: mobileQrDialog.link !== ""
+                Layout.alignment: Qt.AlignHCenter
+                flat: true
+                text: mobileQrDialog.copied ? qsTr("Link copied") : qsTr("Copy login link")
+                onClicked: {
+                    backend.copyText(mobileQrDialog.link)
+                    mobileQrDialog.copied = true
+                }
+            }
         }
 
         AppDialog {

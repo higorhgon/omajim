@@ -13,7 +13,7 @@
 #include <QtGlobal>
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include <QProcess>
-#else
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -32,6 +32,7 @@
 #include <QSslConfiguration>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUrlQuery>
 
 #include <QXmppAuthenticationError.h>
 #include <QXmppCarbonManagerV2.h>
@@ -796,6 +797,41 @@ static QXmppPresence presenceFor(const QString &status) {
     else if (status == "chat")
         presence.setAvailableStatusType(QXmppPresence::Chat);
     return presence;
+}
+
+QString Backend::loginLink() const {
+    if (!m_signedIn || m_jid.isEmpty() || m_password.isEmpty())
+        return {};
+    QUrl url;
+    url.setScheme(QStringLiteral("omajim"));
+    url.setHost(QStringLiteral("login"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("jid"), m_jid);
+    query.addQueryItem(QStringLiteral("password"), m_password);
+    const QString customHost = host();
+    if (!customHost.isEmpty())
+        query.addQueryItem(QStringLiteral("host"), customHost);
+    url.setQuery(query);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+bool Backend::signInWithLink(const QString &uri) {
+    const QUrl url(uri.trimmed());
+    if (url.scheme().compare(QLatin1String("omajim"), Qt::CaseInsensitive) != 0
+        || url.host().compare(QLatin1String("login"), Qt::CaseInsensitive) != 0) {
+        setError(tr("That QR code isn't an Omajim account link."));
+        return false;
+    }
+    const QUrlQuery query(url);
+    const QString jid = query.queryItemValue(QStringLiteral("jid"), QUrl::FullyDecoded).trimmed();
+    const QString password = query.queryItemValue(QStringLiteral("password"), QUrl::FullyDecoded);
+    const QString customHost = query.queryItemValue(QStringLiteral("host"), QUrl::FullyDecoded).trimmed();
+    if (jid.isEmpty() || password.isEmpty()) {
+        setError(tr("The Omajim link is missing the account or password."));
+        return false;
+    }
+    signIn(jid, password, customHost, true);
+    return true;
 }
 
 void Backend::signIn(const QString &jid, const QString &password, const QString &host, bool remember) {
@@ -4015,6 +4051,8 @@ void Backend::openFolder(const QString &path) {
     QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(path)});
 #elif defined(Q_OS_MACOS)
     QProcess::startDetached("/usr/bin/open", {"-R", QFileInfo(path).absoluteFilePath()});
+#elif defined(Q_OS_ANDROID)
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 #else
     // Most file managers show the file selected; the folder alone if none answers.
     QDBusMessage call = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",

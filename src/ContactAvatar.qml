@@ -47,7 +47,7 @@ Item {
         source: avatar.source
         sourceSize: Qt.size(width * 2, height * 2)
         smooth: true
-        mipmap: true
+        mipmap: Qt.platform.os !== "android"
         asynchronous: true
     }
 

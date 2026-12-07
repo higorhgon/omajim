@@ -24,7 +24,7 @@ signals:
     void activated(const QString &key);
     void notified();
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 private slots:
     void onActionInvoked(uint id, const QString &action);
 

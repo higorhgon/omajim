@@ -36,6 +36,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
 
+#if QT_CONFIG(process)
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
     // Without Hyprland the corners stay sharp, like Omarchy's default.
@@ -60,21 +61,28 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
     if (!m_hyprctl.isEmpty())
         m_roundingPoll.start();
+#else
+    Q_UNUSED(hyprctl)
+#endif
     reload();
 }
 
 Theme::~Theme() {
+#if QT_CONFIG(process)
     if (m_roundingProcess.state() != QProcess::NotRunning) {
         m_roundingProcess.kill();
         m_roundingProcess.waitForFinished(1000);
     }
+#endif
 }
 
 void Theme::refreshRounding() {
+#if QT_CONFIG(process)
     if (m_hyprctl.isEmpty() || m_roundingProcess.state() != QProcess::NotRunning)
         return;
     m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
     m_roundingTimeout.start();
+#endif
 }
 
 QString Theme::readAccent(const QString &path) {

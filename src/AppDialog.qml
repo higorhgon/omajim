@@ -31,8 +31,9 @@ Popup {
     anchors.centerIn: parent
     modal: true
     focus: true
-    padding: 24
-    width: Math.min(440, parent ? parent.width - 48 : 440)
+    readonly property bool compact: parent ? parent.width < 600 : false
+    padding: compact ? 16 : 24
+    width: Math.min(440, parent ? parent.width - (compact ? 24 : 48) : 440)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {

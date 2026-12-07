@@ -8,9 +8,10 @@ AppDialog {
     id: dialog
 
     title: qsTr("Preferences")
-    width: Math.min(540, parent ? parent.width - 48 : 540)
+    readonly property bool android: Qt.platform.os === "android"
+    width: Math.min(540, parent ? parent.width - (compact ? 24 : 48) : 540)
     acceptText: qsTr("Save")
-    acceptEnabled: awayRow.field.acceptableInput && xaRow.field.acceptableInput
+    acceptEnabled: android || (awayRow.field.acceptableInput && xaRow.field.acceptableInput)
 
     onAboutToShow: {
         awayRow.field.text = backend.awayMinutes
@@ -22,6 +23,7 @@ AppDialog {
         readMarkersBox.checked = backend.sendReadMarkers
         closeChoice.value = backend.closeAction
         dateChoice.value = backend.dateFormat
+        dateSelect.value = backend.dateFormat
         schemeChoice.value = theme.scheme
         languageChoice.value = translator.choice
         updatesBox.checked = updater.enabled
@@ -66,6 +68,7 @@ AppDialog {
             Layout.fillWidth: true
             color: dialog.ui.foreground
             font.pixelSize: 13
+            wrapMode: Text.Wrap
         }
         AppTextField {
             id: minutes
@@ -86,7 +89,7 @@ AppDialog {
     // reach; the room left out is the dialog's title, buttons and margins.
     Flickable {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, (dialog.parent ? dialog.parent.height : 720) - 196)
+        Layout.preferredHeight: Math.min(contentHeight, (dialog.parent ? dialog.parent.height : 720) - (dialog.compact ? 156 : 196))
         contentHeight: sections.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -124,16 +127,22 @@ AppDialog {
                 labelOf: language => language.value === "auto" ? qsTr("Automatic") : language.label
             }
 
-            Section { text: qsTr("Automatic away").toUpperCase() }
+            Section {
+                visible: !dialog.android
+                text: qsTr("Automatic away").toUpperCase()
+            }
             MinutesRow {
                 id: awayRow
+                visible: !dialog.android
                 label: qsTr("Away after")
             }
             MinutesRow {
                 id: xaRow
+                visible: !dialog.android
                 label: qsTr("Not available after")
             }
             Label {
+                visible: !dialog.android
                 Layout.fillWidth: true
                 text: qsTr("Minutes without using the computer; 0 turns a step off.")
                 color: dialog.ui.muted
@@ -141,15 +150,20 @@ AppDialog {
                 wrapMode: Text.Wrap
             }
 
-            Section { text: qsTr("Closing the window").toUpperCase() }
+            Section {
+                visible: !dialog.android
+                text: qsTr("Closing the window").toUpperCase()
+            }
             AppSegmented {
                 id: closeChoice
+                visible: !dialog.android
                 Layout.fillWidth: true
                 options: [{label: qsTr("To the tray"), value: "tray", enabled: tray.available},
                           {label: qsTr("Minimize"), value: "minimize"},
                           {label: qsTr("Quit"), value: "quit"}]
             }
             Label {
+                visible: !dialog.android
                 Layout.fillWidth: true
                 text: closeChoice.value === "tray" ? qsTr("Omajim stays connected; the tray icon brings it back.")
                     : closeChoice.value === "minimize" ? qsTr("Stays connected, minimized; only shows on a floating layout with a dock.")
@@ -159,21 +173,21 @@ AppDialog {
                 wrapMode: Text.Wrap
             }
 
-            // Linux trays only: on Windows and macOS the system draws it.
+            // Linux trays only: on Windows, macOS and Android the system handles it.
             Section {
-                visible: tray.iconColor !== undefined
+                visible: !dialog.android && tray.iconColor !== undefined
                 text: qsTr("Tray icon").toUpperCase()
             }
             AppSegmented {
                 id: trayColorChoice
-                visible: tray.iconColor !== undefined
+                visible: !dialog.android && tray.iconColor !== undefined
                 Layout.fillWidth: true
                 options: [{label: qsTr("Automatic"), value: "auto"},
                           {label: qsTr("White"), value: "white"},
                           {label: qsTr("Dark"), value: "dark"}]
             }
             Label {
-                visible: tray.iconColor !== undefined
+                visible: !dialog.android && tray.iconColor !== undefined
                 Layout.fillWidth: true
                 text: trayColorChoice.value === "auto"
                     ? qsTr("Follows the panel's color, or the system theme's.")
@@ -186,11 +200,19 @@ AppDialog {
             Section { text: qsTr("Date format").toUpperCase() }
             AppSegmented {
                 id: dateChoice
+                visible: !dialog.compact
                 Layout.fillWidth: true
                 options: backend.dateFormats().map(format => ({
                     label: format === "" ? qsTr("System") : backend.dateExample(format),
                     value: format
                 }))
+            }
+            AppSelect {
+                id: dateSelect
+                visible: dialog.compact
+                Layout.fillWidth: true
+                options: dateChoice.options
+                onValueChanged: dateChoice.value = value
             }
             Label {
                 Layout.fillWidth: true
@@ -209,21 +231,25 @@ AppDialog {
             }
             AppCheckBox {
                 id: soundOnMessageBox
+                visible: !dialog.android
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Play a sound when a message arrives")
             }
             AppCheckBox {
                 id: openOnMessageBox
+                visible: !dialog.android
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Open the window when a message arrives")
             }
 
             Section { text: qsTr("History on the server").toUpperCase() }
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                columns: dialog.compact ? 1 : 2
+                columnSpacing: 10
+                rowSpacing: 8
                 AppSegmented {
                     id: syncChoice
                     Layout.fillWidth: true
@@ -236,6 +262,7 @@ AppDialog {
                     }))
                 }
                 AppButton {
+                    Layout.fillWidth: dialog.compact
                     text: qsTr("Synchronize")
                     enabled: backend.connectionState === "online" && !backend.historySyncing
                              && !backend.historyReaches(syncChoice.value)

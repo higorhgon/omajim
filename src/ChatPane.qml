@@ -335,10 +335,12 @@ Rectangle {
             searchBar.visible = false
             pane.searchHits = []
             pane.searchIndex = -1
-            if (backend.currentChat !== "")
-                composer.forceActiveFocus()
-            else
+            if (backend.currentChat !== "") {
+                if (Qt.platform.os !== "android")
+                    composer.forceActiveFocus()
+            } else {
                 pane.forceActiveFocus()
+            }
         }
         // An xmpp:…?message link's text, unless something is written already.
         function onComposeRequested(text) {
@@ -374,6 +376,7 @@ Rectangle {
             font.weight: Font.DemiBold
         }
         Label {
+            visible: win.showShortcuts
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -390,9 +393,18 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 60
-            Layout.leftMargin: 20
-            Layout.rightMargin: 14
-            spacing: 12
+            Layout.leftMargin: win.compact ? 6 : 20
+            Layout.rightMargin: win.compact ? 8 : 14
+            spacing: win.compact ? 8 : 12
+
+            IconButton {
+                visible: win.compact
+                implicitWidth: 44
+                implicitHeight: 44
+                iconName: "chevron-left"
+                description: qsTr("Back")
+                onClicked: win.closeCompactChat()
+            }
 
             ContactAvatar {
                 implicitWidth: 32
@@ -456,6 +468,7 @@ Rectangle {
             // Out of the conversation list, as Ctrl+W and the row's menu do;
             // the history stays.
             IconButton {
+                visible: !win.compact
                 iconName: "close"
                 description: qsTr("Close conversation") + " (Ctrl+W)"
                 onClicked: backend.closeConversation(backend.currentChat)
@@ -463,8 +476,8 @@ Rectangle {
         }
         Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
+            Layout.leftMargin: win.compact ? 12 : 20
+            Layout.rightMargin: win.compact ? 12 : 20
             Layout.preferredHeight: 1
             color: pane.ui.border
         }
@@ -1070,11 +1083,22 @@ Rectangle {
         // a border that takes the accent while you write.
         Rectangle {
             id: composerFrame
+            readonly property real keyboardInset: {
+                if (Qt.platform.os !== "android" || !Qt.inputMethod.visible)
+                    return 0
+                const dpr = Screen.devicePixelRatio || 1
+                const r = Qt.inputMethod.keyboardRectangle
+                // keyboardRectangle is in physical screen pixels; convert to logical
+                // window coordinates and subtract the system navigation bar below win.
+                const kbTop = r.y / dpr
+                const winBottom = win.y + win.height
+                return Math.max(0, winBottom - kbTop)
+            }
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
-            Layout.bottomMargin: 20
-            implicitHeight: Math.min(180, composerRow.implicitHeight + 16)
+            Layout.leftMargin: win.compact ? 12 : 20
+            Layout.rightMargin: win.compact ? 12 : 20
+            Layout.bottomMargin: (win.compact ? 12 : 20) + keyboardInset
+            implicitHeight: Math.min(180, composerRow.implicitHeight + (win.compact ? 8 : 16))
 
             // The completions, over the field; the field keeps the focus,
             // and its keys move through them.
@@ -1141,12 +1165,14 @@ Rectangle {
             RowLayout {
                 id: composerRow
                 anchors.fill: parent
-                anchors.margins: 8
-                spacing: 6
+                anchors.margins: win.compact ? 4 : 8
+                spacing: win.compact ? 2 : 6
 
                 IconButton {
                     id: attachButton
                     Layout.alignment: Qt.AlignBottom
+                    implicitWidth: win.compact ? 32 : 36
+                    implicitHeight: win.compact ? 36 : 36
                     iconName: "paperclip"
                     description: qsTr("Send a file")
                     checked: sendMenu.visible
@@ -1176,6 +1202,7 @@ Rectangle {
                 // strike and code (XEP-0393).
                 IconButton {
                     id: formatButton
+                    visible: !win.compact
                     Layout.alignment: Qt.AlignBottom
                     iconName: "format"
                     description: qsTr("Format")
@@ -1274,6 +1301,8 @@ Rectangle {
                 IconButton {
                     id: emojiButton
                     Layout.alignment: Qt.AlignBottom
+                    implicitWidth: win.compact ? 32 : 36
+                    implicitHeight: win.compact ? 36 : 36
                     iconName: "smile"
                     description: qsTr("Insert an emoji (Ctrl+.)")
                     checked: emojiPicker.visible && emojiPicker.opener === emojiButton
@@ -1304,6 +1333,8 @@ Rectangle {
                         selectionColor: pane.ui.selection
                         selectedTextColor: pane.ui.selectionText
                         font.pixelSize: 14
+                        leftPadding: win.compact ? 4 : 6
+                        rightPadding: win.compact ? 4 : 6
                         ContextMenu.menu: TextContextMenu {
                             target: composer
                             pasteHandler: () => pane.offerPaste() || pane.pastePlain()
@@ -1408,6 +1439,8 @@ Rectangle {
                         Label {
                             x: composer.leftPadding
                             y: composer.topPadding
+                            width: Math.max(0, composer.width - composer.leftPadding - composer.rightPadding)
+                            elide: Text.ElideRight
                             visible: composer.length === 0 && !composer.preeditText
                             text: backend.editing ? qsTr("Correcting your message (Esc cancels)")
                                   : backend.connectionState === "online" ? qsTr("Message %1").arg(backend.currentChatName)
@@ -1421,8 +1454,8 @@ Rectangle {
                 // An icon, quieter than a word for something sent many times a minute.
                 IconButton {
                     Layout.alignment: Qt.AlignBottom
-                    implicitWidth: 38
-                    implicitHeight: 38
+                    implicitWidth: win.compact ? 36 : 38
+                    implicitHeight: win.compact ? 36 : 38
                     primary: true
                     iconName: backend.editing ? "check" : "send"
                     description: backend.editing ? qsTr("Correct") : qsTr("Send")

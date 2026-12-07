@@ -13,9 +13,10 @@ MenuItem {
     property string swatch
     readonly property var ui: theme.colors
     readonly property color ink: destructive ? ui.error : ui.foreground
+    readonly property bool showHint: hint !== "" && (typeof win === "undefined" || win.showShortcuts)
 
     implicitHeight: 32
-    implicitWidth: leftPadding + (presence || swatch ? 18 : 0) + label.implicitWidth + (hint ? 28 + hintLabel.implicitWidth : 0)
+    implicitWidth: leftPadding + (presence || swatch ? 18 : 0) + label.implicitWidth + (showHint ? 28 + hintLabel.implicitWidth : 0)
                    + (subMenu ? 28 : 0) + rightPadding
     leftPadding: menu && menu.hasChecks ? 32 : 12
     rightPadding: 12
@@ -74,6 +75,7 @@ MenuItem {
         }
         Label {
             id: hintLabel
+            visible: item.showHint
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: item.hint

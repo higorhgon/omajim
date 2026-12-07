@@ -28,6 +28,7 @@ Item {
         "delivery-tick": "M4.75 13L9.25 17.5L19.25 6.5",
         "delivery-ticks": "M1.5 13L6 17.5L16 6.5 M11.2 16.2L12.5 17.5L22.5 6.5",
         "chevron-down": "M6 9L12 15L18 9",
+        "chevron-left": "M15 6L9 12L15 18",
         "chevron-right": "M9 6L15 12L9 18",
         "chevron-up": "M6 15L12 9L18 15",
         "file": "M6 3H14L19 8V21H6Z M14 3V8H19",

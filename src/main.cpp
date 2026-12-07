@@ -4,7 +4,7 @@
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include <QApplication>
-#elif defined(Q_OS_LINUX)
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
@@ -22,7 +22,12 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
+#ifdef Q_OS_ANDROID
+#include <QKeyEvent>
+#endif
+#if QT_CONFIG(process)
 #include <QProcess>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -39,6 +44,7 @@
 #include "instance.h"
 #include "linkhints.h"
 #include "notifier.h"
+#include "qrcode.h"
 #include "secretstore.h"
 #include "theme.h"
 #include "updater.h"
@@ -46,13 +52,16 @@
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include "widgetfilepicker.h"
 #include "widgettray.h"
+#elif defined(Q_OS_ANDROID)
+#include "androidfilepicker.h"
+#include "androidtray.h"
 #else
 #include "portalfilepicker.h"
 #include "omarchyplugin.h"
 #include "tray.h"
 #endif
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 
 // The desktop's interface font, e.g. "Adwaita Sans 11", from the settings
 // portal, as Hype does; without it Qt's default font stays.
@@ -113,6 +122,8 @@ static void playNotificationSound() {
     MessageBeep(MB_ICONASTERISK);
 #elif defined(Q_OS_MACOS)
     QProcess::startDetached(QStringLiteral("/usr/bin/afplay"), {QStringLiteral("/System/Library/Sounds/Glass.aiff")});
+#elif defined(Q_OS_ANDROID)
+    // Android notification sounds are handled by the system notification channel.
 #else
     const QString canberra = QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"));
     if (!canberra.isEmpty()) {
@@ -149,6 +160,8 @@ int main(int argc, char *argv[]) {
     // gtk3 platform theme would only bring GTK's own look and font rules.
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     QApplication app(argc, argv);
+#elif defined(Q_OS_ANDROID)
+    QGuiApplication app(argc, argv);
 #else
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
     QGuiApplication app(argc, argv);
@@ -181,42 +194,64 @@ int main(int argc, char *argv[]) {
     if (!instance.claim(uri))
         return 0;
 
+#ifdef Q_OS_ANDROID
+    app.setQuitOnLastWindowClosed(true);
+#else
     // Closing the window only hides it while the tray can bring it back, so
     // the app decides itself when to quit.
     app.setQuitOnLastWindowClosed(false);
+#endif
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     adoptDesktopFont();
 #endif
     // The plain Basic style, restyled in QML with the theme's palette, the
     // way Omarchy's own apps (Hype) look.
     QQuickStyle::setStyle("Basic");
 
+#ifdef Q_OS_ANDROID
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(config);
+    QDir().mkpath(data);
+#else
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim";
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/omajim";
+#endif
+
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
     Translator translator;
-    translator.setSettingsFile(QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim").filePath("omajim.conf"));
+    translator.setSettingsFile(QDir(config).filePath("omajim.conf"));
     app.installTranslator(&translator);
 
-    Theme theme({}, nullptr, {}, QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim").filePath("omajim.conf"));
+    Theme theme({}, nullptr, {}, QDir(config).filePath("omajim.conf"));
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     WidgetFilePicker filePicker;
+#elif defined(Q_OS_ANDROID)
+    AndroidFilePicker filePicker;
 #else
     PortalFilePicker filePicker;
 #endif
     SecretStore secrets;
     Notifier notifier;
-    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omajim";
-    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/omajim";
     // Every account, each connected on its own; the window shows one.
     Accounts accounts(config, data, &filePicker, &secrets, &notifier);
     // On the first run, what Gajim (or the Python Omajim) has comes over.
+#ifdef Q_OS_ANDROID
+    accounts.start({}, {});
+#else
     accounts.start(GajimImport::settingsCandidates(), GajimImport::candidates());
+#endif
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     WidgetTray tray(accounts.current());
     tray.setSettingsFile(QDir(config).filePath("omajim.conf"));
     notifier.setTrayIcon(tray.icon());
     using Tray = WidgetTray;
+#elif defined(Q_OS_ANDROID)
+    AndroidTray tray(accounts.current());
+    tray.setSettingsFile(QDir(config).filePath("omajim.conf"));
+    using Tray = AndroidTray;
 #else
     Tray tray(accounts.current());
     tray.setSettingsFile(QDir(config).filePath("omajim.conf"));
@@ -230,11 +265,14 @@ int main(int argc, char *argv[]) {
     Updater updater(QDir(config).filePath("omajim.conf"));
     Composer composer;
     LinkHints linkHints;
+    QrScanner qrScanner;
 
+#ifndef Q_OS_ANDROID
     // Text drawn by FreeType with the desktop's hinting, like every other app:
     // Qt Quick's default distance-field text smears small bold type at 1x.
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
-#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+#endif
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS) && !defined(Q_OS_ANDROID)
     // Omarchy's Glassy and Transparent windows need a window that can be see-through, and the
     // buffer is picked when the window is made, so it is asked for up front;
     // the window stays opaque until the theme says Glassy or Transparent.
@@ -242,6 +280,7 @@ int main(int argc, char *argv[]) {
 #endif
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("qr"), new QrImageProvider);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     QObject::connect(&translator, &Translator::changed, &tray, &Tray::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
@@ -257,11 +296,52 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("emojis", &emojis);
     engine.rootContext()->setContextProperty("composerFormat", &composer);
     engine.rootContext()->setContextProperty("linkHints", &linkHints);
+    engine.rootContext()->setContextProperty("qrScanner", &qrScanner);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+#ifdef Q_OS_ANDROID
+    // Intercept Android's system Back key before QtActivity finishes the app:
+    // close search or return from a conversation to the contact list first.
+    class AndroidBackFilter : public QObject {
+    public:
+        explicit AndroidBackFilter(QQuickWindow *win) : QObject(win), m_win(win) {}
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+                auto *key = static_cast<QKeyEvent *>(event);
+                if (key->key() == Qt::Key_Back) {
+                    if (event->type() == QEvent::KeyPress) {
+                        QVariant handled = false;
+                        QMetaObject::invokeMethod(m_win, "handleAndroidBack", Q_RETURN_ARG(QVariant, handled));
+                        m_consumed = handled.toBool();
+                        if (m_consumed) {
+                            key->accept();
+                            return true;
+                        }
+                    } else if (m_consumed) {
+                        m_consumed = false;
+                        key->accept();
+                        return true;
+                    } else {
+                        QVariant handled = false;
+                        QMetaObject::invokeMethod(m_win, "handleAndroidBack", Q_RETURN_ARG(QVariant, handled));
+                        if (handled.toBool()) {
+                            key->accept();
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+    private:
+        QQuickWindow *m_win;
+        bool m_consumed = false;
+    };
+    app.installEventFilter(new AndroidBackFilter(window));
+#endif
     QObject::connect(&notifier, &Notifier::notified, window, [window] {
         if (window->isVisible() && !window->isActive())
             alertTaskbar(window, true);

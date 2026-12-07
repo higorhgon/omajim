@@ -5,7 +5,9 @@
 #include <QMap>
 #include <QObject>
 #include <QVariantMap>
+#if QT_CONFIG(process)
 #include <QProcess>
+#endif
 #include <QSettings>
 #include <QTimer>
 
@@ -90,6 +92,8 @@ private:
     QTimer m_debounce;
     QString m_hyprctl;
     int m_radius = 0;
+#if QT_CONFIG(process)
     QProcess m_roundingProcess;
     QTimer m_roundingPoll, m_roundingTimeout;
+#endif
 };

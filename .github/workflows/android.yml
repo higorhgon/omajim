@@ -1,0 +1,76 @@
+name: Android
+
+# Gera o APK arm64-v8a do Omajim num runner Ubuntu 24.04. Reaproveitado pelo
+# workflow de release e também disparável manualmente para validar o build;
+# o artefato só é enviado quando executado via release (workflow_call).
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Instala ferramentas de build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            cmake ninja-build python3-pip p7zip-full
+          pip3 install --break-system-packages -q aqtinstall
+
+      - name: Instala Qt 6.12.1 (host e Android arm64-v8a)
+        run: |
+          aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O "$HOME/Qt"
+          aqt install-qt linux android 6.12.1 android_arm64_v8a -O "$HOME/Qt" -m qtimageformats
+
+      - name: Instala Android SDK platform e NDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          NDK_PKG=$("$SDK/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
+            | grep -oE 'ndk[;/][0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 | tr '/' ';')
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "$NDK_PKG"
+
+      - name: Baixa QXmpp v1.17.2 e OpenSSL para Android
+        run: |
+          mkdir -p "$HOME/Qt/deps"
+          git clone --depth 1 --branch v1.17.2 https://invent.kde.org/libraries/qxmpp.git "$HOME/Qt/deps/qxmpp"
+          git clone --depth 1 https://github.com/KDAB/android_openssl.git "$HOME/Qt/deps/android_openssl"
+
+      - name: Compila o APK (arm64-v8a)
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          ./bin/android arm64-v8a
+
+      - name: Prepara o arquivo em dist/
+        run: |
+          versao="$(sed -n 's/.*setApplicationVersion("\([^"]*\)").*/\1/p' src/main.cpp)"
+          apk="build/android-arm64-v8a/android-build/build/outputs/apk/debug/android-build-debug.apk"
+          if [ ! -f "$apk" ]; then
+            echo "O APK esperado nao apareceu em $apk." >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" "dist/omajim-$versao-android-arm64.apk"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_call'
+        with:
+          name: omajim-android-arm64
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 7
