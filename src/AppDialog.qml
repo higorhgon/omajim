@@ -36,6 +36,19 @@ Popup {
     width: Math.min(440, parent ? parent.width - (compact ? 24 : 48) : 440)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 110; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 110; easing.type: Easing.InCubic }
+        }
+    }
+
     background: Rectangle {
         color: dialog.ui.panel
         border.color: dialog.ui.border
@@ -46,6 +59,19 @@ Popup {
     // Spacing is set per block, so an empty body leaves no gap.
     contentItem: ColumnLayout {
         spacing: 0
+        focus: true
+        Keys.onReturnPressed: event => {
+            if (dialog.acceptEnabled) {
+                dialog.accept()
+                event.accepted = true
+            }
+        }
+        Keys.onEnterPressed: event => {
+            if (dialog.acceptEnabled) {
+                dialog.accept()
+                event.accepted = true
+            }
+        }
 
         ColumnLayout {
             Layout.fillWidth: true

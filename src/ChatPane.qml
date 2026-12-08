@@ -1752,6 +1752,7 @@ Rectangle {
                       : qsTr("Send %n files to %1?", "", paths.length).arg(backend.currentChatName)
         subtitle: paths.map(path => path.split("/").pop()).join(", ")
         acceptText: qsTr("Send")
+        onOpened: contentItem.forceActiveFocus()
         onClosed: composer.forceActiveFocus()
         onAccepted: {
             const method = backend.serverUploadAvailable || backend.currentChatIsRoom ? "server" : "direct"
