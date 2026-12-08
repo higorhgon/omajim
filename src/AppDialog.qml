@@ -11,6 +11,7 @@ Popup {
     property string subtitle
     property string acceptText: qsTr("OK")
     property bool acceptEnabled: true
+    property bool acceptOnEnter: true
     // False keeps the dialog open, to show the outcome of what it did.
     property bool closeOnAccept: true
     property bool showCancel: true
@@ -61,13 +62,13 @@ Popup {
         spacing: 0
         focus: true
         Keys.onReturnPressed: event => {
-            if (dialog.acceptEnabled) {
+            if (dialog.acceptOnEnter && dialog.acceptEnabled) {
                 dialog.accept()
                 event.accepted = true
             }
         }
         Keys.onEnterPressed: event => {
-            if (dialog.acceptEnabled) {
+            if (dialog.acceptOnEnter && dialog.acceptEnabled) {
                 dialog.accept()
                 event.accepted = true
             }

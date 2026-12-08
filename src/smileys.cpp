@@ -178,8 +178,30 @@ int SmileyStore::importFiles(const QStringList &paths) {
         do {
             shortcut = QStringLiteral(":wa%1:").arg(nextNumber++);
         } while (hasShortcut(shortcut));
-        if (add(shortcut, path).isEmpty())
+        if (add(shortcut, path).isEmpty()) {
             ++imported;
+        } else {
+            // Figurinha animada acima de 150 KB: importa o primeiro quadro redimensionado
+            // para PNG para não perder figurinhas ao importar pacotes do WhatsApp.
+            QBuffer buf;
+            buf.setData(raw);
+            buf.open(QIODevice::ReadOnly);
+            const QImage frame = QImageReader(&buf).read();
+            if (!frame.isNull()) {
+                QByteArray shrunk;
+                QBuffer out(&shrunk);
+                out.open(QIODevice::WriteOnly);
+                frame.scaled(ShrunkSide, ShrunkSide, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(&out, "PNG");
+                const QString cid = cidOf(shrunk);
+                if (!isOwn(cid) && store(cid, shrunk)) {
+                    m_own << Own{shortcut, cid};
+                    save();
+                    emit ownChanged();
+                    emit stickerAdded(shortcut, cid);
+                    ++imported;
+                }
+            }
+        }
         QFile::remove(path);
     }
     return imported;

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -11,10 +12,12 @@ import android.view.Window;
 import android.view.WindowManager;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import java.io.File;
 import org.qtproject.qt.android.bindings.QtActivity;
 
 public class OmajimActivity extends QtActivity {
@@ -100,5 +103,28 @@ public class OmajimActivity extends QtActivity {
                 controller.setAppearanceLightNavigationBars(lightIcons);
             }
         });
+    }
+
+    public static boolean installApk(Activity activity, String filePath) {
+        if (activity == null || filePath == null || filePath.isEmpty()) {
+            return false;
+        }
+        try {
+            File apkFile = new File(filePath);
+            if (!apkFile.exists()) {
+                return false;
+            }
+            Uri uri = FileProvider.getUriForFile(
+                    activity,
+                    activity.getPackageName() + ".qtprovider",
+                    apkFile);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

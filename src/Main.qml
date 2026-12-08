@@ -918,6 +918,7 @@ ApplicationWindow {
                 : qsTr("Enter the password for %1 to show the QR code.").arg(backend.jid)
             showCancel: false
             acceptText: qsTr("Close")
+            acceptOnEnter: false
             property string link: ""
             property bool copied: false
             property bool unlocked: false

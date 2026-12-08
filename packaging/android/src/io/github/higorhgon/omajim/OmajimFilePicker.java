@@ -13,6 +13,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public final class OmajimFilePicker {
     public static final int REQUEST_CODE = 0x0A11;
@@ -46,8 +49,9 @@ public final class OmajimFilePicker {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                intent.setType("image/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/webp", "image/png", "image/gif"});
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "image/webp", "image/png", "image/gif", "application/zip", "application/octet-stream"});
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     Uri initial = DocumentsContract.buildDocumentUri(
                             "com.android.externalstorage.documents",
@@ -93,7 +97,41 @@ public final class OmajimFilePicker {
                 int idx = 0;
                 for (Uri uri : uris) {
                     try {
-                        String name = (++idx) + "_" + resolveName(activity, uri);
+                        String rawName = resolveName(activity, uri);
+                        String lower = rawName.toLowerCase(Locale.ROOT);
+                        if (lower.endsWith(".zip") || lower.endsWith(".wastickers")) {
+                            try (InputStream in = activity.getContentResolver().openInputStream(uri);
+                                 ZipInputStream zis = in != null ? new ZipInputStream(in) : null) {
+                                if (zis == null) {
+                                    continue;
+                                }
+                                ZipEntry entry;
+                                while ((entry = zis.getNextEntry()) != null) {
+                                    if (entry.isDirectory()) {
+                                        continue;
+                                    }
+                                    String eName = new File(entry.getName()).getName();
+                                    String eLower = eName.toLowerCase(Locale.ROOT);
+                                    if (!(eLower.endsWith(".webp") || eLower.endsWith(".png") || eLower.endsWith(".gif"))) {
+                                        continue;
+                                    }
+                                    File outFile = new File(dir, (++idx) + "_" + eName.replace('/', '_').replace('\\', '_'));
+                                    try (FileOutputStream out = new FileOutputStream(outFile)) {
+                                        byte[] buf = new byte[16384];
+                                        int n;
+                                        while ((n = zis.read(buf)) > 0) {
+                                            out.write(buf, 0, n);
+                                        }
+                                    }
+                                    if (joined.length() > 0) {
+                                        joined.append('\n');
+                                    }
+                                    joined.append(outFile.getAbsolutePath());
+                                }
+                            }
+                            continue;
+                        }
+                        String name = (++idx) + "_" + rawName;
                         File outFile = new File(dir, name);
                         try (InputStream in = activity.getContentResolver().openInputStream(uri);
                              FileOutputStream out = new FileOutputStream(outFile)) {

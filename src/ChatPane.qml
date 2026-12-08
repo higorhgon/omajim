@@ -146,6 +146,10 @@ Rectangle {
     }
 
     function send() {
+        // No Android (especialmente teclado Samsung), a última palavra sem espaço
+        // fica em preeditText até commitarmos explicitamente o IME.
+        if (Qt.platform.os === "android")
+            Qt.inputMethod.commit()
         // A correction gives the field back to the draft it set aside.
         const correcting = backend.editing
         if (backend.sendComposed(composerFormat.runs(composer.textDocument))) {

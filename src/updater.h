@@ -33,7 +33,7 @@ class Updater : public QObject {
     Q_PROPERTY(QString currentVersion READ currentVersion CONSTANT)
 
 public:
-    enum class Kind { None, AppImage, WindowsInstalled, WindowsPortable };
+    enum class Kind { None, AppImage, WindowsInstalled, WindowsPortable, Android };
 
     explicit Updater(const QString &settingsFile, QObject *parent = nullptr);
     // For tests: a given kind, release API and version.
@@ -41,7 +41,7 @@ public:
             QObject *parent = nullptr);
 
     bool supported() const { return m_kind != Kind::None; }
-    bool canInstall() const { return m_kind == Kind::AppImage || m_kind == Kind::WindowsInstalled; }
+    bool canInstall() const { return m_kind == Kind::AppImage || m_kind == Kind::WindowsInstalled || m_kind == Kind::Android; }
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
     QString latestVersion() const { return m_latest; }

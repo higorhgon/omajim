@@ -490,6 +490,17 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
         if (m_pendingCertificate.isNull()) {
             ++m_reconnectFailures;
             const bool canRetry = m_signedIn && !m_password.isEmpty() && m_status != "offline";
+#ifdef Q_OS_ANDROID
+            // Em segundo plano no Android o sistema suspende a rede; não exibimos
+            // banner de erro enquanto o app está fora da tela.
+            if (!m_windowActive) {
+                if (canRetry && !m_reconnectTimer->isActive()) {
+                    m_reconnectTimer->start(10000);
+                    emit connectionStateChanged();
+                }
+                return;
+            }
+#endif
             if (canRetry && m_reconnectFailures == 1) {
                 // Primeira falha transitória (ex.: DNS/rede acordando ao abrir o app):
                 // tenta reconectar rápido em silêncio (o cabeçalho já mostra "Connecting…")
@@ -857,6 +868,17 @@ void Backend::setWindowActive(bool active) {
         clearUnread(m_currentChat);
         markRead(m_currentChat);
     }
+#ifdef Q_OS_ANDROID
+    if (active && m_signedIn && !m_password.isEmpty() && m_status != "offline"
+        && m_pendingCertificate.isNull()
+        && m_client->state() == QXmppClient::DisconnectedState) {
+        m_reconnectFailures = 0;
+        dismissError();
+        if (m_reconnectTimer)
+            m_reconnectTimer->stop();
+        connectToServer();
+    }
+#endif
     emit windowActiveChanged();
 }
 
@@ -4272,7 +4294,8 @@ void Backend::publishSticker(const QString &shortcut, const QString &cid) {
 
     QString type;
     const QByteArray bytes = m_smileys->dataOf(cid, &type);
-    if (bytes.isEmpty()) {
+    // Prosody limita stanzas c2s a ~256 KB; com base64 (+33%), evitamos inline > 150 KB.
+    if (bytes.isEmpty() || bytes.size() > 150 * 1024) {
         m_publishingStickers.remove(cid);
         return;
     }

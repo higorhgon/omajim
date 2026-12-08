@@ -22,6 +22,8 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <shellapi.h>
+#elif defined(Q_OS_ANDROID)
+#include <QJniObject>
 #endif
 
 static const char *ReleaseApi = "https://api.github.com/repos/higorhgon/omajim/releases/latest";
@@ -31,7 +33,9 @@ static Updater::Kind detectKind() {
     // The installer leaves its uninstaller next to the program.
     return QFile::exists(QCoreApplication::applicationDirPath() + "/unins000.exe")
                ? Updater::Kind::WindowsInstalled : Updater::Kind::WindowsPortable;
-#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#elif defined(Q_OS_ANDROID)
+    return Updater::Kind::Android;
+#elif defined(Q_OS_LINUX)
     // The AppImage runtime says where the image is; a package doesn't.
     const QString image = qEnvironmentVariable("APPIMAGE");
     return !image.isEmpty() && QFileInfo(image).isFile() ? Updater::Kind::AppImage : Updater::Kind::None;
@@ -105,6 +109,7 @@ QString Updater::assetName() const {
     switch (m_kind) {
     case Kind::AppImage: return QString("omajim-%1-x86_64.AppImage").arg(version);
     case Kind::WindowsInstalled: return QString("omajim-%1-windows-x64-setup.exe").arg(version);
+    case Kind::Android: return QString("omajim-%1-android-arm64.apk").arg(version);
     default: return {};
     }
 }
@@ -211,6 +216,11 @@ void Updater::update() {
     QString target;
     if (m_kind == Kind::AppImage) {
         target = qEnvironmentVariable("APPIMAGE") + ".new";
+    } else if (m_kind == Kind::Android) {
+        const QString folder = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                   .filePath("omajim-update");
+        QDir().mkpath(folder);
+        target = QDir(folder).filePath(name);
     } else {
         const QString folder = QDir::temp().filePath("omajim-update");
         QDir().mkpath(folder);
@@ -309,6 +319,19 @@ void Updater::install(const QString &file) {
     if (result <= 32)
         return fail(tr("Couldn't start the installer."));
     emit restartRequested();
+#elif defined(Q_OS_ANDROID)
+    Q_UNUSED(pid)
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    const jboolean ok = activity.isValid() && QJniObject::callStaticMethod<jboolean>(
+        "io/github/higorhgon/omajim/OmajimActivity",
+        "installApk",
+        "(Landroid/app/Activity;Ljava/lang/String;)Z",
+        activity.object<jobject>(),
+        QJniObject::fromString(file).object<jstring>());
+    if (!ok)
+        return fail(tr("Couldn't start the installer."));
+    m_state = "idle";
+    emit changed();
 #else
     Q_UNUSED(pid)
 #endif
