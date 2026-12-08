@@ -41,7 +41,7 @@ ApplicationWindow {
             return true
         if (contactPane.clearPickedContact())
             return true
-        for (const d of [preferencesDialog, accountsDialog, roomSettingsDialog, addContactDialog, joinRoomDialog]) {
+        for (const d of [preferencesDialog, accountsDialog, roomSettingsDialog, addContactDialog, joinRoomDialog, aboutDialog]) {
             if (d && d.visible) {
                 d.close()
                 Qt.inputMethod.hide()
@@ -612,6 +612,10 @@ ApplicationWindow {
                         hint: "?"
                         onTriggered: shortcutsOverlay.open()
                     }
+                    AppMenuItem {
+                        text: qsTr("About…")
+                        onTriggered: aboutDialog.open()
+                    }
                     AppMenuSeparator {}
                     AppMenuItem { text: qsTr("Quit"); hint: "Ctrl+Q"; destructive: true; onTriggered: win.quit() }
                 }
@@ -908,6 +912,60 @@ ApplicationWindow {
 
         AccountsDialog {
             id: accountsDialog
+        }
+
+        AppDialog {
+            id: aboutDialog
+            title: qsTr("About Omajim")
+            subtitle: qsTr("Version %1").arg(updater.currentVersion)
+            showCancel: false
+            acceptText: qsTr("Close")
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("XMPP chat client for desktop and Android.")
+                color: win.ui.foreground
+                wrapMode: Text.Wrap
+            }
+            GridLayout {
+                visible: updater.supported
+                Layout.fillWidth: true
+                columns: aboutDialog.compact ? 1 : 2
+                columnSpacing: 10
+                rowSpacing: 8
+                readonly property bool busy: updater.checkState === "checking"
+                    || updater.state === "downloading" || updater.state === "installing"
+                readonly property bool found: updater.latestVersion !== ""
+
+                Label {
+                    Layout.fillWidth: true
+                    text: updater.state === "downloading" ? qsTr("Downloading Omajim %1… %2%").arg(updater.latestVersion).arg(Math.round(updater.progress * 100))
+                        : updater.state === "installing" ? qsTr("Installing Omajim %1…").arg(updater.latestVersion)
+                        : updater.state === "failed" ? qsTr("Omajim %1 couldn't be installed: %2").arg(updater.latestVersion).arg(updater.errorText)
+                        : parent.found ? qsTr("Omajim %1 is available.").arg(updater.latestVersion)
+                        : updater.checkState === "checking" ? qsTr("Looking for a new version…")
+                        : updater.checkState === "current" ? qsTr("Omajim %1 is the latest version.").arg(updater.currentVersion)
+                        : updater.checkState === "failed" ? qsTr("Couldn't look for a new version: %1").arg(updater.checkError)
+                        : qsTr("This is Omajim %1.").arg(updater.currentVersion)
+                    color: win.ui.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                AppButton {
+                    Layout.fillWidth: aboutDialog.compact
+                    enabled: !parent.busy
+                    text: !parent.found ? qsTr("Check for updates")
+                        : !updater.canInstall ? qsTr("Download")
+                        : updater.state === "failed" ? qsTr("Try again") : qsTr("Update and restart")
+                    onClicked: parent.found ? updater.update() : updater.checkNow()
+                }
+            }
+            AppButton {
+                Layout.alignment: Qt.AlignLeft
+                flat: true
+                text: "github.com/higorhgon/omajim"
+                onClicked: Qt.openUrlExternally("https://github.com/higorhgon/omajim")
+            }
         }
 
         AppDialog {

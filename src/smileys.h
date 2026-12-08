@@ -32,6 +32,7 @@ public:
 
     // Adds a picture of ours under a shortcut; the error, or empty.
     Q_INVOKABLE QString add(const QString &shortcut, const QString &path);
+    Q_INVOKABLE QString rename(const QString &oldShortcut, const QString &newShortcut);
     Q_INVOKABLE int importFiles(const QStringList &paths);
     Q_INVOKABLE void importWhatsAppStickers();
     Q_INVOKABLE void remove(const QString &shortcut);

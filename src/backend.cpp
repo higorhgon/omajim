@@ -155,44 +155,60 @@ protected:
 
 namespace {
 
-const QString StickerPepNode = QStringLiteral("urn:omajim:stickers:0");
+const QString StickerPepNode = QStringLiteral("urn:omajim:stickers:1");
 
-class StickerPubSubItem : public QXmppPubSubBaseItem {
-public:
+struct SyncedSticker {
     QString shortcut;
     QString cid;
     QString url;
     QByteArray inlineData;
+};
+
+// Armazena toda a lista de figurinhas em um único item PEP (id="current"),
+// evitando o limite padrão max_items=1 do mod_pep do Prosody.
+class StickerListPubSubItem : public QXmppPubSubBaseItem {
+public:
+    QList<SyncedSticker> stickers;
 
     static bool isItem(const QDomElement &element) {
         return QXmppPubSubBaseItem::isItem(element, [](const QDomElement &payload) {
-            return payload.tagName() == QLatin1String("sticker")
+            return payload.tagName() == QLatin1String("stickers")
                 && payload.namespaceURI() == StickerPepNode;
         });
     }
 
 protected:
     void parsePayload(const QDomElement &payload) override {
-        shortcut = payload.attribute(QStringLiteral("shortcut"));
-        cid = payload.attribute(QStringLiteral("cid"));
-        if (cid.isEmpty())
-            cid = id();
-        url = payload.attribute(QStringLiteral("url"));
-        const QString b64 = payload.text().trimmed();
-        inlineData = b64.isEmpty() ? QByteArray() : QByteArray::fromBase64(b64.toLatin1());
+        stickers.clear();
+        for (QDomElement el = payload.firstChildElement(QStringLiteral("sticker")); !el.isNull();
+             el = el.nextSiblingElement(QStringLiteral("sticker"))) {
+            SyncedSticker s;
+            s.shortcut = el.attribute(QStringLiteral("shortcut"));
+            s.cid = el.attribute(QStringLiteral("cid"));
+            s.url = el.attribute(QStringLiteral("url"));
+            const QString b64 = el.text().trimmed();
+            if (!b64.isEmpty())
+                s.inlineData = QByteArray::fromBase64(b64.toLatin1());
+            if (!s.cid.isEmpty())
+                stickers << s;
+        }
     }
 
     void serializePayload(QXmlStreamWriter *writer) const override {
-        writer->writeStartElement(QStringLiteral("sticker"));
+        writer->writeStartElement(QStringLiteral("stickers"));
         writer->writeDefaultNamespace(StickerPepNode);
-        if (!shortcut.isEmpty())
-            writer->writeAttribute(QStringLiteral("shortcut"), shortcut);
-        if (!cid.isEmpty())
-            writer->writeAttribute(QStringLiteral("cid"), cid);
-        if (!url.isEmpty())
-            writer->writeAttribute(QStringLiteral("url"), url);
-        if (!inlineData.isEmpty())
-            writer->writeCharacters(QString::fromLatin1(inlineData.toBase64()));
+        for (const SyncedSticker &s : stickers) {
+            writer->writeStartElement(QStringLiteral("sticker"));
+            if (!s.shortcut.isEmpty())
+                writer->writeAttribute(QStringLiteral("shortcut"), s.shortcut);
+            if (!s.cid.isEmpty())
+                writer->writeAttribute(QStringLiteral("cid"), s.cid);
+            if (!s.url.isEmpty())
+                writer->writeAttribute(QStringLiteral("url"), s.url);
+            if (!s.inlineData.isEmpty())
+                writer->writeCharacters(QString::fromLatin1(s.inlineData.toBase64()));
+            writer->writeEndElement();
+        }
         writer->writeEndElement();
     }
 };
@@ -252,13 +268,13 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     connect(m_client.get(), &QXmppClient::presenceReceived, this, &Backend::handleAvatarHash);
     auto *smileyResponder = m_client->addNewExtension<SmileyResponder>(m_smileys);
     connect(smileyResponder, &SmileyResponder::remoteStickerReceived, this, &Backend::applyRemoteSticker);
-    connect(m_smileys, &SmileyStore::stickerAdded, this, [this](const QString &shortcut, const QString &cid) {
+    connect(m_smileys, &SmileyStore::stickerAdded, this, [this](const QString &, const QString &) {
         if (m_client->state() == QXmppClient::ConnectedState)
-            publishSticker(shortcut, cid);
+            publishAllStickers();
     });
-    connect(m_smileys, &SmileyStore::stickerRemoved, this, [this](const QString &, const QString &cid) {
+    connect(m_smileys, &SmileyStore::stickerRemoved, this, [this](const QString &, const QString &) {
         if (m_client->state() == QXmppClient::ConnectedState)
-            retractSticker(cid);
+            publishAllStickers();
     });
 
     auto *receipts = m_client->addNewExtension<QXmppMessageReceiptManager>();
@@ -443,7 +459,8 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
             if (m_reconnectTimer)
                 m_reconnectTimer->stop();
             m_reconnectFailures = 0;
-            syncStickers();
+            // Aguarda o disco#info do HTTP File Upload antes de sincronizar figurinhas.
+            QTimer::singleShot(1500, this, &Backend::syncStickers);
             sendPending();
             recoverDroppedMessages();
             // The bookmarks bring their rooms back too, but a server without
@@ -4225,98 +4242,104 @@ QString Backend::localPath(const QString &url) {
 void Backend::syncStickers() {
     if (!m_pubsub || !m_smileys || m_client->state() != QXmppClient::ConnectedState)
         return;
-    m_pubsub->requestItems<StickerPubSubItem>(m_jid, StickerPepNode).then(this, [this](auto result) {
+    m_pubsub->requestItems<StickerListPubSubItem>(m_jid, StickerPepNode).then(this, [this](auto result) {
         QSet<QString> remoteCids;
-        if (const auto *items = std::get_if<QXmppPubSubManager::Items<StickerPubSubItem>>(&result)) {
-            for (const StickerPubSubItem &item : items->items) {
-                const QString cid = item.cid.isEmpty() ? item.id() : item.cid;
-                if (cid.isEmpty())
-                    continue;
-                remoteCids.insert(cid);
-                if (!m_smileys->isOwn(cid))
-                    applyRemoteSticker(item.shortcut, cid, item.url, item.inlineData);
+        if (const auto *items = std::get_if<QXmppPubSubManager::Items<StickerListPubSubItem>>(&result)) {
+            for (const StickerListPubSubItem &item : items->items) {
+                for (const SyncedSticker &s : item.stickers) {
+                    if (s.cid.isEmpty())
+                        continue;
+                    remoteCids.insert(s.cid);
+                    if (!s.url.isEmpty())
+                        m_stickerUrls.insert(s.cid, s.url);
+                    applyRemoteSticker(s.shortcut, s.cid, s.url, s.inlineData);
+                }
             }
         }
+        bool needsPublish = false;
         for (const SmileyStore::OwnEntry &entry : m_smileys->ownEntries()) {
-            if (!remoteCids.contains(entry.cid))
-                publishSticker(entry.shortcut, entry.cid);
+            if (!remoteCids.contains(entry.cid)) {
+                needsPublish = true;
+                break;
+            }
         }
+        if (needsPublish)
+            publishAllStickers();
     });
 }
 
-void Backend::publishSticker(const QString &shortcut, const QString &cid) {
-    if (!m_pubsub || !m_smileys || cid.isEmpty() || m_publishingStickers.contains(cid))
+void Backend::publishAllStickers() {
+    if (!m_pubsub || !m_smileys || m_client->state() != QXmppClient::ConnectedState)
         return;
-    const QString path = m_smileys->pathOf(cid);
-    if (path.isEmpty() || !QFileInfo::exists(path))
-        return;
-    m_publishingStickers.insert(cid);
+    const QList<SmileyStore::OwnEntry> entries = m_smileys->ownEntries();
 
-    auto doPublish = [this, cid](const StickerPubSubItem &item) {
-        QXmppPubSubPublishOptions options;
-        options.setAccessModel(QXmppPubSubNodeConfig::Allowlist);
-        options.setPersistItems(true);
-        m_pubsub->publishOwnPepItem(StickerPepNode, item, options).then(this, [this, item, cid](auto result) {
-            if (std::holds_alternative<QXmppError>(result)) {
-                // Alguns servidores XMPP rejeitam publishOptions quando o nó já existe
-                // ou não suportam access_model=whitelist; tenta publicar sem opções.
-                m_pubsub->publishOwnPepItem(StickerPepNode, item).then(this, [this, cid](auto) {
-                    m_publishingStickers.remove(cid);
-                });
-            } else {
-                m_publishingStickers.remove(cid);
-            }
-        });
-    };
-
+    // Se HTTP Upload estiver disponível, sobe primeiro as figurinhas que ainda não têm URL.
     if (m_uploads && serverUploadAvailable()) {
-        auto upload = m_uploads->uploadFile(QFileInfo(path));
-        connect(upload.get(), &QXmppHttpUpload::finished, this,
-                [this, upload, shortcut, cid, doPublish](const QXmppHttpUpload::Result &result) {
-                    StickerPubSubItem item;
-                    item.setId(cid);
-                    item.shortcut = shortcut;
-                    item.cid = cid;
-                    if (const auto *url = std::get_if<QUrl>(&result)) {
-                        item.url = url->toString();
-                    } else {
-                        QString type;
-                        item.inlineData = m_smileys->dataOf(cid, &type);
-                    }
-                    if (item.url.isEmpty() && item.inlineData.isEmpty()) {
-                        m_publishingStickers.remove(cid);
-                        return;
-                    }
-                    doPublish(item);
-                });
-        return;
+        bool startedUpload = false;
+        for (const SmileyStore::OwnEntry &entry : entries) {
+            if (m_stickerUrls.contains(entry.cid) || m_uploadingStickers.contains(entry.cid))
+                continue;
+            const QString path = m_smileys->pathOf(entry.cid);
+            if (path.isEmpty() || !QFileInfo::exists(path))
+                continue;
+            m_uploadingStickers.insert(entry.cid);
+            startedUpload = true;
+            auto upload = m_uploads->uploadFile(QFileInfo(path));
+            connect(upload.get(), &QXmppHttpUpload::finished, this,
+                    [this, upload, cid = entry.cid](const QXmppHttpUpload::Result &result) {
+                        m_uploadingStickers.remove(cid);
+                        if (const auto *url = std::get_if<QUrl>(&result))
+                            m_stickerUrls.insert(cid, url->toString());
+                        else
+                            m_stickerUrls.insert(cid, QString()); // fallback para inline se couber
+                        if (m_uploadingStickers.isEmpty())
+                            publishAllStickers();
+                    });
+        }
+        if (startedUpload || !m_uploadingStickers.isEmpty())
+            return;
     }
 
-    QString type;
-    const QByteArray bytes = m_smileys->dataOf(cid, &type);
-    // Prosody limita stanzas c2s a ~256 KB; com base64 (+33%), evitamos inline > 150 KB.
-    if (bytes.isEmpty() || bytes.size() > 150 * 1024) {
-        m_publishingStickers.remove(cid);
-        return;
+    StickerListPubSubItem item;
+    item.setId(QStringLiteral("current"));
+    qint64 inlineBudget = 160 * 1024;
+    for (const SmileyStore::OwnEntry &entry : entries) {
+        SyncedSticker s;
+        s.shortcut = entry.shortcut;
+        s.cid = entry.cid;
+        s.url = m_stickerUrls.value(entry.cid);
+        if (s.url.isEmpty()) {
+            QString type;
+            const QByteArray bytes = m_smileys->dataOf(entry.cid, &type);
+            if (!bytes.isEmpty() && bytes.size() <= inlineBudget) {
+                s.inlineData = bytes;
+                inlineBudget -= bytes.size();
+            } else {
+                continue;
+            }
+        }
+        item.stickers << s;
     }
-    StickerPubSubItem item;
-    item.setId(cid);
-    item.shortcut = shortcut;
-    item.cid = cid;
-    item.inlineData = bytes;
-    doPublish(item);
-}
 
-void Backend::retractSticker(const QString &cid) {
-    if (!m_pubsub || cid.isEmpty())
-        return;
-    m_pubsub->retractOwnPepItem(StickerPepNode, cid, true);
+    QXmppPubSubPublishOptions options;
+    options.setAccessModel(QXmppPubSubNodeConfig::Allowlist);
+    options.setPersistItems(true);
+    m_pubsub->publishOwnPepItem(StickerPepNode, item, options).then(this, [this, item](auto result) {
+        if (std::holds_alternative<QXmppError>(result))
+            m_pubsub->publishOwnPepItem(StickerPepNode, item);
+    });
 }
 
 void Backend::applyRemoteSticker(const QString &shortcut, const QString &cid,
                                  const QString &url, const QByteArray &inlineData) {
-    if (!m_smileys || cid.isEmpty() || m_smileys->isOwn(cid))
+    if (!m_smileys || cid.isEmpty())
         return;
+    if (!url.isEmpty())
+        m_stickerUrls.insert(cid, url);
+    if (m_smileys->isOwn(cid)) {
+        m_smileys->addFromSync(shortcut, cid, {});
+        return;
+    }
     if (!inlineData.isEmpty()) {
         m_smileys->addFromSync(shortcut, cid, inlineData);
         return;

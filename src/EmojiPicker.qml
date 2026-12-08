@@ -271,6 +271,7 @@ Popup {
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
+                    property bool held: false
                     onContainsMouseChanged: {
                         const name = smileyCell.adds ? qsTr("Add a smiley") : smileyCell.modelData.shortcut
                         if (containsMouse)
@@ -278,12 +279,26 @@ Popup {
                         else if (picker.hoveredName === name)
                             picker.hoveredName = ""
                     }
+                    onPressed: held = false
+                    onPressAndHold: {
+                        if (!smileyCell.adds) {
+                            held = true
+                            smileyMenu.shortcut = smileyCell.modelData.shortcut
+                            smileyMenu.source = smileyCell.modelData.source
+                            smileyMenu.popup()
+                        }
+                    }
                     onClicked: mouse => {
+                        if (held) {
+                            held = false
+                            return
+                        }
                         if (smileyCell.adds) {
                             picker.close()
                             picker.newSmiley.open()
                         } else if (mouse.button === Qt.RightButton) {
                             smileyMenu.shortcut = smileyCell.modelData.shortcut
+                            smileyMenu.source = smileyCell.modelData.source
                             smileyMenu.popup()
                         } else {
                             picker.chooseSmiley(smileyCell.modelData.shortcut)
@@ -433,9 +448,76 @@ Popup {
     AppMenu {
         id: smileyMenu
         property string shortcut
+        property string source
+        AppMenuItem {
+            text: qsTr("Edit command…")
+            onTriggered: renameSmileyDialog.openFor(smileyMenu.shortcut, smileyMenu.source)
+        }
         AppMenuItem {
             text: qsTr("Remove %1").arg(smileyMenu.shortcut)
+            destructive: true
             onTriggered: backend.smileys.remove(smileyMenu.shortcut)
+        }
+    }
+
+    AppDialog {
+        id: renameSmileyDialog
+        title: qsTr("Edit sticker command")
+        subtitle: qsTr("Type the new text that sends this sticker.")
+        acceptText: qsTr("Save")
+        closeOnAccept: false
+        acceptEnabled: renameField.text.trim() !== ""
+        property string oldShortcut: ""
+        property string previewSource: ""
+        property string errorText: ""
+
+        function openFor(shortcut, source) {
+            oldShortcut = shortcut
+            previewSource = source
+            errorText = ""
+            renameField.text = shortcut
+            open()
+            Qt.callLater(() => {
+                renameField.forceActiveFocus()
+                renameField.selectAll()
+            })
+        }
+
+        onAccepted: {
+            const err = backend.smileys.rename(oldShortcut, renameField.text)
+            if (err !== "") {
+                errorText = err
+                renameField.forceActiveFocus()
+                return
+            }
+            close()
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            AnimatedImage {
+                visible: renameSmileyDialog.previewSource !== ""
+                Layout.preferredWidth: 44
+                Layout.preferredHeight: 44
+                source: renameSmileyDialog.previewSource
+                fillMode: Image.PreserveAspectFit
+            }
+            AppTextField {
+                id: renameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Its text, like :party:")
+                onTextChanged: renameSmileyDialog.errorText = ""
+                onAccepted: renameSmileyDialog.accept()
+            }
+        }
+        Label {
+            visible: renameSmileyDialog.errorText !== ""
+            Layout.fillWidth: true
+            text: renameSmileyDialog.errorText
+            color: picker.ui.error
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
         }
     }
 }

@@ -534,8 +534,7 @@ private:
     QHash<QString, QString> receivedSmileys(const QXmppMessage &message, const QString &body);
     void fetchSmileys(const HistoryEntry &entry, const QString &from);
     void syncStickers();
-    void publishSticker(const QString &shortcut, const QString &cid);
-    void retractSticker(const QString &cid);
+    void publishAllStickers();
     void applyRemoteSticker(const QString &shortcut, const QString &cid,
                             const QString &url, const QByteArray &inlineData);
     bool trustsCertificateOf(const QList<QSslError> &errors) const;
@@ -573,7 +572,8 @@ private:
     QXmppPepBookmarkManager *m_bookmarks = nullptr;
     QXmppPubSubManager *m_pubsub = nullptr;
     QSet<QString> m_downloadingStickers;
-    QSet<QString> m_publishingStickers;
+    QSet<QString> m_uploadingStickers;
+    QHash<QString, QString> m_stickerUrls;
     QHash<QString, Room> m_rooms;
     QSet<QString> m_joiningRooms;
     QHash<QString, int> m_rejoinAttempts;

@@ -117,17 +117,54 @@ QString SmileyStore::add(const QString &shortcut, const QString &path) {
     return {};
 }
 
+QString SmileyStore::rename(const QString &oldShortcut, const QString &newShortcut) {
+    const QString trimmed = newShortcut.trimmed();
+    if (trimmed.isEmpty())
+        return tr("Write the text that becomes the smiley.");
+    if (trimmed.contains(QRegularExpression("\\s")))
+        return tr("The text can't have spaces.");
+    if (trimmed == oldShortcut)
+        return {};
+    for (const Own &own : m_own)
+        if (own.shortcut == trimmed)
+            return tr("You already have a smiley for %1.").arg(trimmed);
+    for (Own &own : m_own) {
+        if (own.shortcut == oldShortcut) {
+            own.shortcut = trimmed;
+            save();
+            emit ownChanged();
+            emit stickerAdded(trimmed, own.cid);
+            return {};
+        }
+    }
+    return {};
+}
+
 bool SmileyStore::addFromSync(const QString &shortcut, const QString &cid, const QByteArray &data) {
-    if (cid.isEmpty() || data.isEmpty() || isOwn(cid))
+    if (cid.isEmpty())
         return false;
-    if (!store(cid, data))
+    auto hasShortcut = [this](const QString &s) {
+        return std::any_of(m_own.cbegin(), m_own.cend(), [&](const Own &o) { return o.shortcut == s; });
+    };
+    if (isOwn(cid)) {
+        const QString name = shortcut.trimmed();
+        if (!name.isEmpty() && !name.contains(QRegularExpression("\\s")) && !hasShortcut(name)) {
+            for (Own &own : m_own) {
+                if (own.cid == cid && own.shortcut != name) {
+                    own.shortcut = name;
+                    save();
+                    emit ownChanged();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if (data.isEmpty() || !store(cid, data))
         return false;
     QString name = shortcut.trimmed();
     if (name.isEmpty() || name.contains(QRegularExpression("\\s")))
         name = QStringLiteral(":stk-%1:").arg(cid.mid(5, 6));
-    auto hasShortcut = [this](const QString &s) {
-        return std::any_of(m_own.cbegin(), m_own.cend(), [&](const Own &o) { return o.shortcut == s; });
-    };
     if (hasShortcut(name)) {
         int n = 2;
         QString candidate;
@@ -401,7 +438,7 @@ QStringList SmileyResponder::discoveryFeatures() const {
     // XHTML-IM QXmpp announces already; twice, Pidgin's check of our
     // capabilities' hash fails (it counts both, QXmpp one) and it takes us
     // for a client without smileys.
-    return {QStringLiteral("urn:xmpp:bob"), QStringLiteral("urn:omajim:stickers:0+notify")};
+    return {QStringLiteral("urn:xmpp:bob"), QStringLiteral("urn:omajim:stickers:1+notify")};
 }
 
 bool SmileyResponder::handleStanza(const QDomElement &stanza) {
@@ -411,22 +448,19 @@ bool SmileyResponder::handleStanza(const QDomElement &stanza) {
         if (event.namespaceURI() != "http://jabber.org/protocol/pubsub#event")
             return false;
         const QDomElement items = event.firstChildElement("items");
-        if (items.attribute("node") != "urn:omajim:stickers:0")
+        if (items.attribute("node") != "urn:omajim:stickers:1")
             return false;
         const QString from = QXmppUtils::jidToBareJid(stanza.attribute("from"));
         const QString ownBare = client() ? client()->configuration().jidBare() : QString();
         if (!from.isEmpty() && !ownBare.isEmpty() && from.compare(ownBare, Qt::CaseInsensitive) != 0)
             return false;
-        for (QDomElement child = items.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
-            if (child.tagName() == "retract") {
-                const QString cid = child.attribute("id");
-                if (!cid.isEmpty())
-                    m_store->removeByCidFromSync(cid);
-            } else if (child.tagName() == "item") {
-                const QDomElement sticker = child.firstChildElement("sticker");
-                if (sticker.isNull() || sticker.namespaceURI() != "urn:omajim:stickers:0")
-                    continue;
-                const QString cid = sticker.attribute("cid").isEmpty() ? child.attribute("id") : sticker.attribute("cid");
+        for (QDomElement item = items.firstChildElement("item"); !item.isNull(); item = item.nextSiblingElement("item")) {
+            const QDomElement list = item.firstChildElement("stickers");
+            if (list.isNull() || list.namespaceURI() != "urn:omajim:stickers:1")
+                continue;
+            for (QDomElement sticker = list.firstChildElement("sticker"); !sticker.isNull();
+                 sticker = sticker.nextSiblingElement("sticker")) {
+                const QString cid = sticker.attribute("cid");
                 const QString shortcut = sticker.attribute("shortcut");
                 const QString url = sticker.attribute("url");
                 const QByteArray inlineData = QByteArray::fromBase64(sticker.text().trimmed().toLatin1());

@@ -293,10 +293,12 @@ AppDialog {
                 text: qsTr("Look for new versions on GitHub once a day")
             }
             // Looks now, even with the daily check off, and updates from here.
-            RowLayout {
+            GridLayout {
                 visible: updater.supported
                 Layout.fillWidth: true
-                spacing: 10
+                columns: dialog.compact ? 1 : 2
+                columnSpacing: 10
+                rowSpacing: 8
                 readonly property bool busy: updater.checkState === "checking"
                     || updater.state === "downloading" || updater.state === "installing"
                 readonly property bool found: updater.latestVersion !== ""
@@ -315,6 +317,7 @@ AppDialog {
                     wrapMode: Text.Wrap
                 }
                 AppButton {
+                    Layout.fillWidth: dialog.compact
                     enabled: !parent.busy
                     text: !parent.found ? qsTr("Check for updates")
                         : !updater.canInstall ? qsTr("Download")
