@@ -1,11 +1,19 @@
 package io.github.higorhgon.omajim;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -14,13 +22,50 @@ public class OmajimActivity extends QtActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         OmajimQrScanner.handleIntent(getIntent());
+        handleNotificationIntent(getIntent());
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
+        }
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(content, (v, insets) -> {
+                int imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                try {
+                    nativeOnImeInsetChanged(Math.max(0, imeBottom - navBottom));
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+                return ViewCompat.onApplyWindowInsets(v, insets);
+            });
+            ViewCompat.requestApplyInsets(content);
+        }
     }
+
+    private void handleNotificationIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String key = intent.getStringExtra("open_chat");
+        if (key != null && !key.isEmpty()) {
+            intent.removeExtra("open_chat");
+            try {
+                nativeOnNotificationClicked(key);
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+        }
+    }
+
+    private static native void nativeOnImeInsetChanged(int px);
+    private static native void nativeOnNotificationClicked(String key);
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         OmajimQrScanner.handleIntent(intent);
+        handleNotificationIntent(intent);
     }
 
     @Override

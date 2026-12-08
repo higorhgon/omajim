@@ -52,7 +52,9 @@
 #include <QXmppMucData.h>
 #include <QXmppMucManagerV2.h>
 #include <QXmppPepBookmarkManager.h>
+#include <QXmppPubSubBaseItem.h>
 #include <QXmppPubSubManager.h>
+#include <QXmppPubSubNodeConfig.h>
 #include <QXmppPingIq.h>
 #include <QXmppMucForms.h>
 #include <QXmppXmlElement.h>
@@ -151,6 +153,52 @@ protected:
     }
 };
 
+namespace {
+
+const QString StickerPepNode = QStringLiteral("urn:omajim:stickers:0");
+
+class StickerPubSubItem : public QXmppPubSubBaseItem {
+public:
+    QString shortcut;
+    QString cid;
+    QString url;
+    QByteArray inlineData;
+
+    static bool isItem(const QDomElement &element) {
+        return QXmppPubSubBaseItem::isItem(element, [](const QDomElement &payload) {
+            return payload.tagName() == QLatin1String("sticker")
+                && payload.namespaceURI() == StickerPepNode;
+        });
+    }
+
+protected:
+    void parsePayload(const QDomElement &payload) override {
+        shortcut = payload.attribute(QStringLiteral("shortcut"));
+        cid = payload.attribute(QStringLiteral("cid"));
+        if (cid.isEmpty())
+            cid = id();
+        url = payload.attribute(QStringLiteral("url"));
+        const QString b64 = payload.text().trimmed();
+        inlineData = b64.isEmpty() ? QByteArray() : QByteArray::fromBase64(b64.toLatin1());
+    }
+
+    void serializePayload(QXmlStreamWriter *writer) const override {
+        writer->writeStartElement(QStringLiteral("sticker"));
+        writer->writeDefaultNamespace(StickerPepNode);
+        if (!shortcut.isEmpty())
+            writer->writeAttribute(QStringLiteral("shortcut"), shortcut);
+        if (!cid.isEmpty())
+            writer->writeAttribute(QStringLiteral("cid"), cid);
+        if (!url.isEmpty())
+            writer->writeAttribute(QStringLiteral("url"), url);
+        if (!inlineData.isEmpty())
+            writer->writeCharacters(QString::fromLatin1(inlineData.toBase64()));
+        writer->writeEndElement();
+    }
+};
+
+} // namespace
+
 Backend::Backend(const QString &configDirectory, const QString &dataDirectory, FilePicker *filePicker,
                  SecretStore *secrets, Notifier *notifier, QObject *parent, const QString &downloadDirectory)
     : QObject(parent),
@@ -202,7 +250,16 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     if (!m_vcards)
         m_vcards = m_client->addNewExtension<QXmppVCardManager>();
     connect(m_client.get(), &QXmppClient::presenceReceived, this, &Backend::handleAvatarHash);
-    m_client->addNewExtension<SmileyResponder>(m_smileys);
+    auto *smileyResponder = m_client->addNewExtension<SmileyResponder>(m_smileys);
+    connect(smileyResponder, &SmileyResponder::remoteStickerReceived, this, &Backend::applyRemoteSticker);
+    connect(m_smileys, &SmileyStore::stickerAdded, this, [this](const QString &shortcut, const QString &cid) {
+        if (m_client->state() == QXmppClient::ConnectedState)
+            publishSticker(shortcut, cid);
+    });
+    connect(m_smileys, &SmileyStore::stickerRemoved, this, [this](const QString &, const QString &cid) {
+        if (m_client->state() == QXmppClient::ConnectedState)
+            retractSticker(cid);
+    });
 
     auto *receipts = m_client->addNewExtension<QXmppMessageReceiptManager>();
     connect(receipts, &QXmppMessageReceiptManager::messageDelivered, this, [this](const QString &jid, const QString &id) {
@@ -213,7 +270,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
 
     // Group chats (XEP-0045), and the rooms kept as bookmarks on the server
     // (XEP-0402), which needs PubSub underneath.
-    m_client->addNewExtension<QXmppPubSubManager>();
+    m_pubsub = m_client->addNewExtension<QXmppPubSubManager>();
     m_bookmarks = m_client->addNewExtension<QXmppPepBookmarkManager>();
     m_muc = m_client->addNewExtension<QXmppMucManagerV2>();
     auto loadBookmarks = [this](const QList<QXmppMucBookmark> &bookmarks) {
@@ -383,6 +440,10 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
             syncArchive(m_settings.value("archive/" + m_jid + "/last").toString().isEmpty());
             discoverProxy();
             refreshOwnVCard();
+            if (m_reconnectTimer)
+                m_reconnectTimer->stop();
+            m_reconnectFailures = 0;
+            syncStickers();
             sendPending();
             recoverDroppedMessages();
             // The bookmarks bring their rooms back too, but a server without
@@ -404,18 +465,45 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
         }
         emit connectionStateChanged();
     });
+    m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setSingleShot(true);
+    m_reconnectTimer->setInterval(5000);
+    connect(m_reconnectTimer, &QTimer::timeout, this, [this] {
+        if (m_signedIn && !m_password.isEmpty() && m_status != "offline"
+            && m_pendingCertificate.isNull()
+            && m_client->state() == QXmppClient::DisconnectedState) {
+            connectToServer();
+        }
+    });
+
     connect(m_client.get(), &QXmppClient::errorOccurred, this, [this](const QXmppError &error) {
         if (error.holdsType<QXmpp::AuthenticationError>()) {
             // A rejected password won't start working on a retry, so stop
             // reconnecting and ask for it again.
+            m_reconnectTimer->stop();
             m_client->disconnectFromServer();
             m_password.clear();
             setSignedIn(false);
             setError(tr("The server didn't accept the password for %1.").arg(m_jid));
             return;
         }
-        if (m_pendingCertificate.isNull())
-            setError(tr("Connection problem: %1").arg(error.description));
+        if (m_pendingCertificate.isNull()) {
+            ++m_reconnectFailures;
+            const bool canRetry = m_signedIn && !m_password.isEmpty() && m_status != "offline";
+            if (canRetry && m_reconnectFailures == 1) {
+                // Primeira falha transitória (ex.: DNS/rede acordando ao abrir o app):
+                // tenta reconectar rápido em silêncio (o cabeçalho já mostra "Connecting…")
+                // e só exibe o banner de erro se o retry também falhar.
+                m_reconnectTimer->start(2000);
+                emit connectionStateChanged();
+            } else {
+                setError(tr("Connection problem: %1").arg(error.description));
+                if (canRetry && !m_reconnectTimer->isActive()) {
+                    m_reconnectTimer->start(5000);
+                    emit connectionStateChanged();
+                }
+            }
+        }
     });
     connect(m_client.get(), &QXmppClient::sslErrors, this, [this](const QList<QSslError> &errors) {
         for (const QSslError &error : errors) {
@@ -431,6 +519,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
             // socket, resume the handshake and report the errors again, over
             // and over until the stack runs out. So only the reconnecting is
             // stopped, right after.
+            m_reconnectTimer->stop();
             QTimer::singleShot(0, this, [this] { m_client->disconnectFromServer(); });
             m_pendingCertificate = error.certificate();
             setError(tr("The server's certificate isn't trusted: %1").arg(error.errorString()));
@@ -732,7 +821,7 @@ QString Backend::connectionState() const {
     switch (m_client->state()) {
     case QXmppClient::ConnectedState: return "online";
     case QXmppClient::ConnectingState: return "connecting";
-    default: return "offline";
+    default: return (m_reconnectTimer && m_reconnectTimer->isActive()) ? "connecting" : "offline";
     }
 }
 
@@ -809,12 +898,16 @@ QString Backend::loginLink() const {
     const QString customHost = host();
     if (!customHost.isEmpty())
         query.addQueryItem(QStringLiteral("host"), customHost);
-    // Uses the GitHub releases URL with credentials in the #fragment:
+    // Uses the direct Android APK release URL with credentials in the #fragment:
     // browsers never send #fragments over HTTP, so scanning without Omajim
-    // installed lands safely on the download page.
-    QUrl url(QStringLiteral("https://github.com/higorhgon/omajim/releases/latest"));
+    // installed starts downloading the APK directly.
+    QUrl url(QStringLiteral("https://github.com/higorhgon/omajim/releases/latest/download/omajim-android-arm64.apk"));
     url.setFragment(query.toString(QUrl::FullyEncoded), QUrl::StrictMode);
     return url.toString(QUrl::FullyEncoded);
+}
+
+bool Backend::verifyPassword(const QString &password) const {
+    return m_signedIn && !m_password.isEmpty() && password == m_password;
 }
 
 bool Backend::signInWithLink(const QString &uri) {
@@ -4105,4 +4198,119 @@ QString Backend::fileUrl(const QString &path) {
 
 QString Backend::localPath(const QString &url) {
     return url.isEmpty() ? QString() : QUrl(url).toLocalFile();
+}
+
+void Backend::syncStickers() {
+    if (!m_pubsub || !m_smileys || m_client->state() != QXmppClient::ConnectedState)
+        return;
+    m_pubsub->requestItems<StickerPubSubItem>(m_jid, StickerPepNode).then(this, [this](auto result) {
+        QSet<QString> remoteCids;
+        if (const auto *items = std::get_if<QXmppPubSubManager::Items<StickerPubSubItem>>(&result)) {
+            for (const StickerPubSubItem &item : items->items) {
+                const QString cid = item.cid.isEmpty() ? item.id() : item.cid;
+                if (cid.isEmpty())
+                    continue;
+                remoteCids.insert(cid);
+                if (!m_smileys->isOwn(cid))
+                    applyRemoteSticker(item.shortcut, cid, item.url, item.inlineData);
+            }
+        }
+        for (const SmileyStore::OwnEntry &entry : m_smileys->ownEntries()) {
+            if (!remoteCids.contains(entry.cid))
+                publishSticker(entry.shortcut, entry.cid);
+        }
+    });
+}
+
+void Backend::publishSticker(const QString &shortcut, const QString &cid) {
+    if (!m_pubsub || !m_smileys || cid.isEmpty() || m_publishingStickers.contains(cid))
+        return;
+    const QString path = m_smileys->pathOf(cid);
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return;
+    m_publishingStickers.insert(cid);
+
+    auto doPublish = [this, cid](const StickerPubSubItem &item) {
+        QXmppPubSubPublishOptions options;
+        options.setAccessModel(QXmppPubSubNodeConfig::Allowlist);
+        options.setPersistItems(true);
+        m_pubsub->publishOwnPepItem(StickerPepNode, item, options).then(this, [this, item, cid](auto result) {
+            if (std::holds_alternative<QXmppError>(result)) {
+                // Alguns servidores XMPP rejeitam publishOptions quando o nó já existe
+                // ou não suportam access_model=whitelist; tenta publicar sem opções.
+                m_pubsub->publishOwnPepItem(StickerPepNode, item).then(this, [this, cid](auto) {
+                    m_publishingStickers.remove(cid);
+                });
+            } else {
+                m_publishingStickers.remove(cid);
+            }
+        });
+    };
+
+    if (m_uploads && serverUploadAvailable()) {
+        auto upload = m_uploads->uploadFile(QFileInfo(path));
+        connect(upload.get(), &QXmppHttpUpload::finished, this,
+                [this, upload, shortcut, cid, doPublish](const QXmppHttpUpload::Result &result) {
+                    StickerPubSubItem item;
+                    item.setId(cid);
+                    item.shortcut = shortcut;
+                    item.cid = cid;
+                    if (const auto *url = std::get_if<QUrl>(&result)) {
+                        item.url = url->toString();
+                    } else {
+                        QString type;
+                        item.inlineData = m_smileys->dataOf(cid, &type);
+                    }
+                    if (item.url.isEmpty() && item.inlineData.isEmpty()) {
+                        m_publishingStickers.remove(cid);
+                        return;
+                    }
+                    doPublish(item);
+                });
+        return;
+    }
+
+    QString type;
+    const QByteArray bytes = m_smileys->dataOf(cid, &type);
+    if (bytes.isEmpty()) {
+        m_publishingStickers.remove(cid);
+        return;
+    }
+    StickerPubSubItem item;
+    item.setId(cid);
+    item.shortcut = shortcut;
+    item.cid = cid;
+    item.inlineData = bytes;
+    doPublish(item);
+}
+
+void Backend::retractSticker(const QString &cid) {
+    if (!m_pubsub || cid.isEmpty())
+        return;
+    m_pubsub->retractOwnPepItem(StickerPepNode, cid, true);
+}
+
+void Backend::applyRemoteSticker(const QString &shortcut, const QString &cid,
+                                 const QString &url, const QByteArray &inlineData) {
+    if (!m_smileys || cid.isEmpty() || m_smileys->isOwn(cid))
+        return;
+    if (!inlineData.isEmpty()) {
+        m_smileys->addFromSync(shortcut, cid, inlineData);
+        return;
+    }
+    if (url.isEmpty() || m_downloadingStickers.contains(cid))
+        return;
+    m_downloadingStickers.insert(cid);
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, shortcut, cid] {
+        reply->deleteLater();
+        m_downloadingStickers.remove(cid);
+        if (reply->error() != QNetworkReply::NoError)
+            return;
+        const QByteArray data = reply->readAll();
+        if (!data.isEmpty())
+            m_smileys->addFromSync(shortcut, cid, data);
+    });
 }

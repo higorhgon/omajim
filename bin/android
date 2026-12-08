@@ -57,12 +57,25 @@ else
     ANDROID_PLATFORM="$(basename "$(ls -d "$ANDROID_SDK_ROOT"/platforms/android-3[56]* "$ANDROID_SDK_ROOT"/platforms/android-* 2>/dev/null | sort -V | tail -n 1)")"
 fi
 
-"$QT_HOST_PATH/bin/androiddeployqt" \
-    --input "$BUILD_DIR/android-omajim-deployment-settings.json" \
-    --output "$BUILD_DIR/android-build" \
-    --android-platform "$ANDROID_PLATFORM" \
-    --jdk "$JAVA_HOME" \
-    --gradle
-
-APK="$BUILD_DIR/android-build/build/outputs/apk/debug/android-build-debug.apk"
+if [ -n "${ANDROID_KEYSTORE_PATH:-}" ] && [ -f "$ANDROID_KEYSTORE_PATH" ]; then
+    "$QT_HOST_PATH/bin/androiddeployqt" \
+        --input "$BUILD_DIR/android-omajim-deployment-settings.json" \
+        --output "$BUILD_DIR/android-build" \
+        --android-platform "$ANDROID_PLATFORM" \
+        --jdk "$JAVA_HOME" \
+        --gradle \
+        --release \
+        --sign "$ANDROID_KEYSTORE_PATH" "$ANDROID_KEY_ALIAS" \
+        --storepass "$ANDROID_KEYSTORE_PASSWORD" \
+        --keypass "${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+    APK="$BUILD_DIR/android-build/build/outputs/apk/release/android-build-release-signed.apk"
+else
+    "$QT_HOST_PATH/bin/androiddeployqt" \
+        --input "$BUILD_DIR/android-omajim-deployment-settings.json" \
+        --output "$BUILD_DIR/android-build" \
+        --android-platform "$ANDROID_PLATFORM" \
+        --jdk "$JAVA_HOME" \
+        --gradle
+    APK="$BUILD_DIR/android-build/build/outputs/apk/debug/android-build-debug.apk"
+fi
 echo "Built $APK"

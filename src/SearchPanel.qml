@@ -9,7 +9,7 @@ Rectangle {
     readonly property var ui: theme.colors
     property bool open: false
     property var hits: []
-    readonly property string query: field.text.trim()
+    readonly property string query: (field.text + field.preeditText).trim()
 
     signal resultChosen(string peer, var messageId, string term)
 
@@ -168,7 +168,9 @@ Rectangle {
             leftPadding: 34
             rightPadding: text !== "" ? 34 : 12
             placeholderText: qsTr("Search all conversations")
+            inputMethodHints: Qt.platform.os === "android" ? Qt.ImhNoPredictiveText : Qt.ImhNone
             onTextChanged: searchDelay.restart()
+            onPreeditTextChanged: searchDelay.restart()
             Keys.onEscapePressed: panel.closePanel()
             Keys.onDownPressed: {
                 if (panel.hits.length > 0)

@@ -10,15 +10,37 @@ ApplicationWindow {
     height: 720
     minimumWidth: Qt.platform.os === "android" ? 0 : 720
     minimumHeight: Qt.platform.os === "android" ? 0 : 480
-    readonly property bool compact: width < 600
+    readonly property bool compact: Qt.platform.os === "android"
+                                    ? Math.min(width, height) < 600
+                                    : width < 600
     readonly property bool showShortcuts: Qt.platform.os !== "android" || !compact
     property bool mobileChatOpen: false
+    property string lastOpenedChat: ""
     readonly property bool inCompactChat: compact && backend.signedIn && backend.currentChat !== "" && mobileChatOpen
+    Timer {
+        id: closeChatDelay
+        interval: 240
+        onTriggered: {
+            if (win.compact && !win.mobileChatOpen && backend.currentChat !== "") {
+                win.lastOpenedChat = ""
+                backend.closeChat()
+            }
+        }
+    }
     function closeCompactChat() {
+        chatPane.closePopups()
+        chatPane.clearPickedLine()
         mobileChatOpen = false
         Qt.inputMethod.hide()
+        closeChatDelay.restart()
     }
     function handleAndroidBack() {
+        if (chatPane.closePopups())
+            return true
+        if (chatPane.clearPickedLine())
+            return true
+        if (contactPane.clearPickedContact())
+            return true
         for (const d of [preferencesDialog, accountsDialog, roomSettingsDialog, addContactDialog, joinRoomDialog]) {
             if (d && d.visible) {
                 d.close()
@@ -101,7 +123,13 @@ ApplicationWindow {
         backend.openChat(contacts.jidAt(next))
     }
 
-    onActiveChanged: backend.windowActive = active
+    onActiveChanged: backend.windowActive = active && Qt.application.state === Qt.ApplicationActive
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            backend.windowActive = win.active && Qt.application.state === Qt.ApplicationActive
+        }
+    }
 
     // Closing the window does what the preferences say, as Gajim's
     // action_on_close: to the tray (connected in the background, like other
@@ -153,11 +181,25 @@ ApplicationWindow {
     Connections {
         target: backend
         function onCurrentChatChanged() {
-            win.mobileChatOpen = backend.currentChat !== ""
+            const chat = backend.currentChat
+            if (chat === "") {
+                win.lastOpenedChat = ""
+                win.mobileChatOpen = false
+                return
+            }
+            if (chat !== win.lastOpenedChat) {
+                closeChatDelay.stop()
+                win.lastOpenedChat = chat
+                win.mobileChatOpen = true
+            }
         }
         function onCurrentChatReselected() {
-            if (backend.currentChat !== "")
+            if (backend.currentChat !== "") {
+                closeChatDelay.stop()
+                win.lastOpenedChat = backend.currentChat
+                chatPane.clearPickedLine()
                 win.mobileChatOpen = true
+            }
         }
         function onSignedInChanged() {
             if (!backend.signedIn)
@@ -380,7 +422,9 @@ ApplicationWindow {
                 onClosed: closedAt = Date.now()
                 padding: 6
                 margins: 8
+                modal: true
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                Overlay.modal: Rectangle { color: "transparent" }
                 background: Rectangle {
                     color: win.ui.panel
                     border.color: win.ui.border
@@ -701,33 +745,55 @@ ApplicationWindow {
                 visible: !backend.starting && !backend.signedIn
             }
 
-            RowLayout {
+            Item {
+                id: workspace
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: backend.signedIn
-                spacing: 0
+                clip: true
+
+                // Transições slide suaves no mobile (Contatos ↔ Chat ↔ Busca).
+                property real chatSlide: win.inCompactChat ? 1 : 0
+                Behavior on chatSlide {
+                    enabled: win.compact
+                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                }
+                property real searchSlide: (win.compact && searchPanel.open) ? 1 : 0
+                Behavior on searchSlide {
+                    enabled: win.compact
+                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                }
+
+                readonly property real desktopSearchW: searchPanel.open
+                    ? Math.max(220, Math.min(layoutSettings.searchPanelWidth, workspace.width - (contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth) - 240))
+                    : 0
+                readonly property real desktopContactW: contactPane.collapsed ? 68
+                    : Math.max(200, Math.min(layoutSettings.contactPaneWidth, workspace.width - desktopSearchW - 240))
 
                 ContactPane {
                     id: contactPane
-                    visible: !win.inCompactChat && !(win.compact && searchPanel.open)
+                    visible: win.compact ? (workspace.chatSlide < 1 && workspace.searchSlide < 1) : true
+                    enabled: win.compact ? (workspace.chatSlide === 0 && workspace.searchSlide === 0) : true
                     clip: true
+                    x: win.compact ? -workspace.chatSlide * workspace.width * 0.25 : 0
+                    y: 0
+                    width: win.compact ? workspace.width : workspace.desktopContactW
+                    height: workspace.height
+                    z: 0
                     onAliasRequested: (jid, alias, rosterName) => {
                         aliasDialog.jid = jid
                         aliasDialog.rosterName = rosterName
                         aliasField.text = alias
                         aliasDialog.open()
                     }
-                    Layout.fillWidth: win.compact
-                    Layout.preferredWidth: win.compact ? -1
-                        : collapsed ? 68
-                        : Math.max(200, Math.min(layoutSettings.contactPaneWidth, win.width - (searchPanel.open ? layoutSettings.searchPanelWidth : 0) - 240))
-                    Layout.fillHeight: true
                 }
                 Rectangle {
                     id: leftDivider
                     visible: !win.compact
-                    Layout.preferredWidth: 1
-                    Layout.fillHeight: true
+                    x: contactPane.width
+                    y: 0
+                    width: 1
+                    height: workspace.height
                     color: leftHandle.containsMouse || leftHandle.pressed ? win.ui.accent : win.ui.border
                     z: 2
 
@@ -759,15 +825,21 @@ ApplicationWindow {
                 }
                 ChatPane {
                     id: chatPane
-                    visible: (!win.compact || win.inCompactChat) && !(win.compact && searchPanel.open)
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    visible: win.compact ? (workspace.chatSlide > 0 && workspace.searchSlide < 1) : true
+                    enabled: win.compact ? (workspace.chatSlide === 1 && workspace.searchSlide === 0) : true
+                    x: win.compact ? (1 - workspace.chatSlide) * workspace.width : (contactPane.width + 1)
+                    y: 0
+                    width: win.compact ? workspace.width : Math.max(0, workspace.width - contactPane.width - 1 - (searchPanel.open ? workspace.desktopSearchW + 1 : 0))
+                    height: workspace.height
+                    z: 1
                 }
                 Rectangle {
                     id: rightDivider
                     visible: searchPanel.open && !win.compact
-                    Layout.preferredWidth: 1
-                    Layout.fillHeight: true
+                    x: chatPane.x + chatPane.width
+                    y: 0
+                    width: 1
+                    height: workspace.height
                     color: rightHandle.containsMouse || rightHandle.pressed ? win.ui.accent : win.ui.border
                     z: 2
 
@@ -798,11 +870,12 @@ ApplicationWindow {
                 }
                 SearchPanel {
                     id: searchPanel
-                    visible: open
-                    Layout.fillWidth: win.compact
-                    Layout.preferredWidth: win.compact ? -1
-                        : Math.max(220, Math.min(layoutSettings.searchPanelWidth, win.width - (contactPane.collapsed ? 68 : layoutSettings.contactPaneWidth) - 240))
-                    Layout.fillHeight: true
+                    visible: win.compact ? (workspace.searchSlide > 0) : open
+                    x: win.compact ? (1 - workspace.searchSlide) * workspace.width : (workspace.width - workspace.desktopSearchW)
+                    y: 0
+                    width: win.compact ? workspace.width : workspace.desktopSearchW
+                    height: workspace.height
+                    z: 3
                     onResultChosen: (peer, messageId, term) => {
                         if (win.compact)
                             searchPanel.open = false
@@ -828,19 +901,74 @@ ApplicationWindow {
         AppDialog {
             id: mobileQrDialog
             title: qsTr("Connect mobile")
-            subtitle: qsTr("Scan this QR code in Omajim on your phone to sign in as %1.").arg(backend.jid)
+            subtitle: unlocked
+                ? qsTr("Scan this QR code in Omajim on your phone to sign in as %1.").arg(backend.jid)
+                : qsTr("Enter the password for %1 to show the QR code.").arg(backend.jid)
             showCancel: false
             acceptText: qsTr("Close")
             property string link: ""
             property bool copied: false
-            onAboutToShow: {
-                link = backend.loginLink()
-                copied = false
+            property bool unlocked: false
+            property string authError: ""
+            function unlock() {
+                if (backend.verifyPassword(qrPasswordField.text)) {
+                    unlocked = true
+                    authError = ""
+                    qrPasswordField.text = ""
+                    link = backend.loginLink()
+                } else {
+                    authError = qsTr("Incorrect password.")
+                    qrPasswordField.selectAll()
+                    qrPasswordField.forceActiveFocus()
+                }
             }
-            onClosed: link = ""
+            onAboutToShow: {
+                unlocked = false
+                link = ""
+                copied = false
+                authError = ""
+                qrPasswordField.text = ""
+                Qt.callLater(() => qrPasswordField.forceActiveFocus())
+            }
+            onClosed: {
+                link = ""
+                unlocked = false
+                authError = ""
+                qrPasswordField.text = ""
+            }
+
+            ColumnLayout {
+                visible: !mobileQrDialog.unlocked
+                Layout.fillWidth: true
+                spacing: 8
+
+                AppTextField {
+                    id: qrPasswordField
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: qsTr("Password")
+                    onTextChanged: mobileQrDialog.authError = ""
+                    onAccepted: mobileQrDialog.unlock()
+                }
+                Label {
+                    visible: mobileQrDialog.authError !== ""
+                    Layout.fillWidth: true
+                    text: mobileQrDialog.authError
+                    color: win.ui.error
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                AppButton {
+                    Layout.alignment: Qt.AlignRight
+                    primary: true
+                    text: qsTr("Show QR code")
+                    enabled: qrPasswordField.text.length > 0
+                    onClicked: mobileQrDialog.unlock()
+                }
+            }
 
             Rectangle {
-                visible: mobileQrDialog.link !== ""
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
                 Layout.alignment: Qt.AlignHCenter
                 implicitWidth: 244
                 implicitHeight: 244
@@ -858,14 +986,14 @@ ApplicationWindow {
                 }
             }
             Label {
-                visible: mobileQrDialog.link === ""
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link === ""
                 Layout.fillWidth: true
                 text: qsTr("Sign in with a password first to generate a mobile link.")
                 color: win.ui.muted
                 wrapMode: Text.Wrap
             }
             Label {
-                visible: mobileQrDialog.link !== ""
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
                 Layout.fillWidth: true
                 text: qsTr("Keep this QR code private — it contains your account password.")
                 color: win.ui.muted
@@ -873,7 +1001,7 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
             }
             AppButton {
-                visible: mobileQrDialog.link !== ""
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
                 Layout.alignment: Qt.AlignHCenter
                 flat: true
                 text: mobileQrDialog.copied ? qsTr("Link copied") : qsTr("Copy login link")

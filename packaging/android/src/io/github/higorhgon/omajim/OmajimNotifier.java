@@ -9,7 +9,7 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 
 public final class OmajimNotifier {
-    private static final String CHANNEL_ID = "omajim_messages";
+    private static final String CHANNEL_ID = "omajim_messages_v2";
 
     private OmajimNotifier() {}
 
@@ -26,19 +26,24 @@ public final class OmajimNotifier {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "Messages",
-                    NotificationManager.IMPORTANCE_DEFAULT);
+                    NotificationManager.IMPORTANCE_HIGH);
             manager.createNotificationChannel(channel);
         }
+
+        int id = (key != null && !key.isEmpty()) ? key.hashCode() : 1;
 
         Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         PendingIntent pendingIntent = null;
         if (launchIntent != null) {
             launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (key != null && !key.isEmpty()) {
+                launchIntent.putExtra("open_chat", key);
+            }
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            pendingIntent = PendingIntent.getActivity(context, 0, launchIntent, flags);
+            pendingIntent = PendingIntent.getActivity(context, id, launchIntent, flags);
         }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
@@ -46,12 +51,12 @@ public final class OmajimNotifier {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT);
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_HIGH);
         if (pendingIntent != null) {
             builder.setContentIntent(pendingIntent);
         }
 
-        int id = (key != null && !key.isEmpty()) ? key.hashCode() : 1;
         manager.notify(id, builder.build());
     }
 }

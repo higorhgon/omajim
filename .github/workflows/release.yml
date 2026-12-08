@@ -34,6 +34,7 @@ jobs:
 
   android:
     uses: ./.github/workflows/android.yml
+    secrets: inherit
 
   publicar:
     needs: [linux, windows, macos, android]

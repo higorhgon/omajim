@@ -39,6 +39,7 @@ class QXmppHttpUploadManager;
 class QXmppMamManager;
 class QXmppMucManagerV2;
 class QXmppPepBookmarkManager;
+class QXmppPubSubManager;
 class QXmppMessage;
 class QXmppMessageReaction;
 class QXmppPresence;
@@ -213,6 +214,7 @@ public:
     Q_INVOKABLE void signIn(const QString &jid, const QString &password, const QString &host, bool remember);
     // Encodes the signed-in account as an omajim://login?… URI (for QR code transfer to mobile).
     Q_INVOKABLE QString loginLink() const;
+    Q_INVOKABLE bool verifyPassword(const QString &password) const;
     // Parses an omajim://login?… URI (from a scanned QR code or pasted link) and signs in.
     Q_INVOKABLE bool signInWithLink(const QString &uri);
     Q_INVOKABLE void signOut();
@@ -531,6 +533,11 @@ private:
     void reportModeration(QXmppTask<QXmpp::Result<>> &&task, const QString &what);
     QHash<QString, QString> receivedSmileys(const QXmppMessage &message, const QString &body);
     void fetchSmileys(const HistoryEntry &entry, const QString &from);
+    void syncStickers();
+    void publishSticker(const QString &shortcut, const QString &cid);
+    void retractSticker(const QString &cid);
+    void applyRemoteSticker(const QString &shortcut, const QString &cid,
+                            const QString &url, const QByteArray &inlineData);
     bool trustsCertificateOf(const QList<QSslError> &errors) const;
     // Shows a picture for an image file line: the file itself when it's on
     // disk, or a copy fetched into the preview cache from a known contact.
@@ -564,6 +571,9 @@ private:
     QSet<QString> m_fetchingSmileys;
     QXmppMucManagerV2 *m_muc = nullptr;
     QXmppPepBookmarkManager *m_bookmarks = nullptr;
+    QXmppPubSubManager *m_pubsub = nullptr;
+    QSet<QString> m_downloadingStickers;
+    QSet<QString> m_publishingStickers;
     QHash<QString, Room> m_rooms;
     QSet<QString> m_joiningRooms;
     QHash<QString, int> m_rejoinAttempts;
@@ -617,6 +627,8 @@ private:
     QSet<QString> m_chatStatePeers;
     QTimer *m_typingExpiry = nullptr;
     QTimer *m_pauseTimer = nullptr;
+    QTimer *m_reconnectTimer = nullptr;
+    int m_reconnectFailures = 0;
     QDate m_today = QDate::currentDate();
     int m_sentState = 0;
 

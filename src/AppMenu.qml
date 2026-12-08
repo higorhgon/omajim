@@ -22,6 +22,10 @@ Menu {
 
     onClosed: closedAt = Date.now()
 
+    modal: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle { color: "transparent" }
+
     padding: 6
     margins: 8
     implicitWidth: {

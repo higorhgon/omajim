@@ -16,7 +16,29 @@ Rectangle {
     signal aliasRequested(string jid, string alias, string rosterName)
     // A search lists every contact and room; otherwise only the open
     // conversations show.
-    readonly property bool searching: search.text.trim() !== ""
+    readonly property bool searching: (search.text + search.preeditText).trim() !== ""
+    // Contato selecionado no mobile via toque longo (barra contextual estilo WhatsApp).
+    property var pickedContact: null
+    property bool suppressNextClick: false
+    function clearPickedContact() {
+        if (pickedContact === null)
+            return false
+        pickedContact = null
+        return true
+    }
+    Timer {
+        id: contactHoldTimer
+        interval: 380
+        property var target: null
+        onTriggered: {
+            if (!target || list.moving)
+                return
+            Qt.inputMethod.hide()
+            pane.suppressNextClick = true
+            pane.pickedContact = target
+            target = null
+        }
+    }
     color: ui.glassPanel
 
     // The roster's groups folded away, kept in omajim.conf across starts.
@@ -271,110 +293,218 @@ Rectangle {
         spacing: 10
         visible: !pane.collapsed
 
-        AppTextField {
-            id: search
-            objectName: "searchField"
+        // Barra contextual no topo ao segurar um contato no mobile (estilo WhatsApp).
+        Rectangle {
+            id: contactActionBar
+            visible: pane.pickedContact !== null
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
-            implicitHeight: 36
-            leftPadding: 34
-            rightPadding: text !== "" ? 34 : 12
-            placeholderText: qsTr("Search contacts")
-            onTextChanged: backend.contacts.filter = text
-            Keys.onDownPressed: {
-                list.forceActiveFocus()
-                list.currentIndex = 0
-            }
-            // Esc clears the search; empty, it leaves the field for the list.
-            Keys.onEscapePressed: {
-                if (text !== "")
-                    text = ""
-                else
-                    pane.focusList()
-            }
-            // Enter opens the first match, or a conversation with a full
-            // address nobody has yet, like Gajim's Start Chat.
-            onAccepted: {
-                if (backend.contacts.count > 0)
-                    backend.openChat(backend.contacts.jidAt(0))
-                else if (/^[^@\s]+@[^@\s]+$/.test(text.trim()))
-                    backend.openChat(text.trim())
-                else
-                    return
-                text = ""
-            }
+            implicitHeight: 44
+            radius: Math.min(6, theme.radius)
+            color: Qt.tint(pane.ui.panel, Qt.alpha(pane.ui.accent, 0.16))
+            border.color: Qt.alpha(pane.ui.accent, 0.4)
 
-            AppIcon {
-                x: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                name: "search"
-                color: pane.ui.muted
-            }
-            // The search cleared at a click, as in ZapFast.
-            IconButton {
-                visible: search.text !== ""
-                anchors.right: parent.right
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 4
                 anchors.rightMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                implicitWidth: 28
-                implicitHeight: 28
-                focusPolicy: Qt.NoFocus
-                iconName: "close"
-                description: qsTr("Clear the search (Esc)")
-                onClicked: {
-                    search.text = ""
-                    search.forceActiveFocus()
+                spacing: 4
+
+                IconButton {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    iconName: "chevron-left"
+                    description: qsTr("Cancel")
+                    onClicked: pane.clearPickedContact()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: pane.pickedContact ? pane.pickedContact.name : ""
+                    color: pane.ui.foreground
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                IconButton {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    iconName: "edit"
+                    description: qsTr("Set a nickname…")
+                    onClicked: {
+                        const c = pane.pickedContact
+                        pane.clearPickedContact()
+                        if (c)
+                            pane.aliasRequested(c.jid, c.alias, c.rosterName)
+                    }
+                }
+                IconButton {
+                    visible: !pane.searching
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    iconName: "close"
+                    description: qsTr("Close conversation")
+                    onClicked: {
+                        const c = pane.pickedContact
+                        pane.clearPickedContact()
+                        if (c)
+                            backend.closeConversation(c.jid)
+                    }
+                }
+                IconButton {
+                    visible: pane.pickedContact !== null && pane.pickedContact.isRoom
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    iconName: "logout"
+                    ink: pane.ui.error
+                    description: pane.pickedContact ? qsTr("Leave %1").arg(pane.pickedContact.name) : ""
+                    onClicked: {
+                        const c = pane.pickedContact
+                        pane.clearPickedContact()
+                        if (c)
+                            backend.leaveRoom(c.jid)
+                    }
                 }
             }
         }
 
-        // Conversations | Contacts: what the list shows while nothing is
-        // searched. Arrows and Alt+Up/Down move within it.
-        Rectangle {
-            id: modeSwitch
+        // Em paisagem no celular, busca e abas ficam lado a lado (50%/50%)
+        // para liberar espaço vertical para a lista.
+        GridLayout {
+            visible: pane.pickedContact === null
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
-            implicitHeight: 32
-            radius: Math.min(4, theme.radius)
-            color: pane.ui.background
-            border.color: pane.ui.border
+            readonly property bool horizontal: win.compact && pane.width > pane.height
+            columns: horizontal ? 2 : 1
+            columnSpacing: 10
+            rowSpacing: 10
 
-            Row {
-                anchors.fill: parent
-                anchors.margins: 3
-                Repeater {
-                    model: [{label: qsTr("Conversations"), all: false}, {label: qsTr("Contacts"), all: true}]
-                    delegate: Rectangle {
-                        id: segment
-                        required property var modelData
-                        readonly property bool active: backend.showAllContacts === modelData.all
-                        width: (modeSwitch.width - 6) / 2
-                        height: parent.height
-                        radius: Math.min(3, theme.radius)
-                        color: active ? pane.ui.selection : segmentHover.hovered ? pane.ui.hover : "transparent"
-                        Label {
-                            anchors.centerIn: parent
-                            text: segment.modelData.label
-                            font.pixelSize: 13
-                            font.weight: segment.active ? Font.DemiBold : Font.Normal
-                            color: segment.active ? pane.ui.selectionText : pane.ui.muted
-                        }
-                        HoverHandler { id: segmentHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: backend.showAllContacts = segment.modelData.all }
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: segment.modelData.label
-                        Accessible.checked: segment.active
+            AppTextField {
+                id: search
+                objectName: "searchField"
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                implicitHeight: 36
+                leftPadding: 34
+                rightPadding: displayText !== "" ? 34 : 12
+                placeholderText: qsTr("Search contacts")
+                inputMethodHints: Qt.platform.os === "android" ? Qt.ImhNoPredictiveText : Qt.ImhNone
+                function scheduleFilter() {
+                    const value = text + preeditText
+                    if (Qt.platform.os !== "android" || value.trim() === "") {
+                        filterDelay.stop()
+                        backend.contacts.filter = value
+                    } else {
+                        filterDelay.restart()
+                    }
+                }
+                Timer {
+                    id: filterDelay
+                    interval: 30
+                    onTriggered: backend.contacts.filter = search.text + search.preeditText
+                }
+                onTextChanged: scheduleFilter()
+                onPreeditTextChanged: scheduleFilter()
+                Keys.onDownPressed: {
+                    list.forceActiveFocus()
+                    list.currentIndex = 0
+                }
+                // Esc clears the search; empty, it leaves the field for the list.
+                Keys.onEscapePressed: {
+                    if (text !== "")
+                        text = ""
+                    else
+                        pane.focusList()
+                }
+                // Enter opens the first match on desktop; on mobile it just dismisses
+                // the keyboard so the user can pick from the filtered list.
+                onAccepted: {
+                    if (Qt.platform.os === "android") {
+                        Qt.inputMethod.hide()
+                        search.focus = false
+                        return
+                    }
+                    if (backend.contacts.count > 0)
+                        backend.openChat(backend.contacts.jidAt(0))
+                    else if (/^[^@\s]+@[^@\s]+$/.test(text.trim()))
+                        backend.openChat(text.trim())
+                    else
+                        return
+                    text = ""
+                }
+
+                AppIcon {
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    name: "search"
+                    color: pane.ui.muted
+                }
+                // The search cleared at a click, as in ZapFast.
+                IconButton {
+                    visible: search.text !== "" || search.preeditText !== ""
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: 28
+                    implicitHeight: 28
+                    focusPolicy: Qt.NoFocus
+                    iconName: "close"
+                    description: qsTr("Clear the search (Esc)")
+                    onClicked: {
+                        search.text = ""
+                        backend.contacts.filter = ""
+                        search.forceActiveFocus()
                     }
                 }
             }
-            ToolTip.visible: switchHover.hovered
-            ToolTip.delay: 600
-            ToolTip.text: qsTr("Ctrl+Shift+K switches")
-            HoverHandler { id: switchHover }
+
+            // Conversations | Contacts: what the list shows while nothing is
+            // searched. Arrows and Alt+Up/Down move within it.
+            Rectangle {
+                id: modeSwitch
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                implicitHeight: parent.horizontal ? 36 : 32
+                radius: Math.min(4, theme.radius)
+                color: pane.ui.background
+                border.color: pane.ui.border
+
+                Row {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    Repeater {
+                        model: [{label: qsTr("Conversations"), all: false}, {label: qsTr("Contacts"), all: true}]
+                        delegate: Rectangle {
+                            id: segment
+                            required property var modelData
+                            readonly property bool active: backend.showAllContacts === modelData.all
+                            width: (modeSwitch.width - 6) / 2
+                            height: parent.height
+                            radius: Math.min(3, theme.radius)
+                            color: active ? pane.ui.selection : segmentHover.hovered ? pane.ui.hover : "transparent"
+                            Label {
+                                anchors.centerIn: parent
+                                text: segment.modelData.label
+                                font.pixelSize: 13
+                                font.weight: segment.active ? Font.DemiBold : Font.Normal
+                                color: segment.active ? pane.ui.selectionText : pane.ui.muted
+                            }
+                            HoverHandler { id: segmentHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: backend.showAllContacts = segment.modelData.all }
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: segment.modelData.label
+                            Accessible.checked: segment.active
+                        }
+                    }
+                }
+                ToolTip.visible: switchHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: qsTr("Ctrl+Shift+K switches")
+                HoverHandler { id: switchHover }
+            }
         }
         // The whole roster hides who's offline unless asked, as Pidgin does.
         AppCheckBox {
@@ -423,8 +553,13 @@ Rectangle {
             // The list follows the current row at once; by default it glides
             // there at 400 px/s, slow from one end to the other.
             highlightMoveDuration: 0
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            reuseItems: true
+            cacheBuffer: Qt.platform.os === "android" ? 800 : 1200
+            pixelAligned: true
+            boundsBehavior: Qt.platform.os === "android" ? Flickable.DragAndOvershootBounds : Flickable.StopAtBounds
+            flickDeceleration: Qt.platform.os === "android" ? 1000 : 1500
+            maximumFlickVelocity: Qt.platform.os === "android" ? 8000 : 2500
+            ScrollBar.vertical: ScrollBar { interactive: Qt.platform.os !== "android" }
             SmoothWheel { view: list }
 
             Keys.onReturnPressed: backend.openChat(backend.contacts.jidAt(currentIndex))
@@ -483,12 +618,13 @@ Rectangle {
                 // Left written in a conversation other than the open one.
                 readonly property bool showsDraft: !pane.searching && draft !== "" && !selected
 
-                readonly property bool selected: jid === backend.currentChat
+                readonly property bool selected: !win.compact && jid === backend.currentChat
+                readonly property bool picked: pane.pickedContact !== null && pane.pickedContact.jid === jid
                 // In a folded group, while the whole roster is shown.
                 readonly property bool folded: backend.contacts.browsing && !pane.searching
                                                && groupState.collapsed.indexOf(group) >= 0
                 visible: !folded
-                readonly property bool focusedRow: list.activeFocus && ListView.isCurrentItem
+                readonly property bool focusedRow: Qt.platform.os !== "android" && list.activeFocus && ListView.isCurrentItem
                 readonly property color ink: selected ? pane.ui.selectionText : pane.ui.foreground
 
                 width: ListView.view.width
@@ -499,46 +635,62 @@ Rectangle {
                 rightPadding: 16
                 topPadding: 0
                 bottomPadding: 0
+                onDownChanged: {
+                    if (Qt.platform.os !== "android")
+                        return
+                    if (down && !list.moving) {
+                        contactHoldTimer.target = {
+                            jid: row.jid,
+                            name: row.name,
+                            alias: row.alias,
+                            rosterName: row.rosterName,
+                            isRoom: row.isRoom
+                        }
+                        contactHoldTimer.restart()
+                    } else if (!down && contactHoldTimer.target && contactHoldTimer.target.jid === row.jid) {
+                        contactHoldTimer.stop()
+                        contactHoldTimer.target = null
+                    }
+                }
                 onClicked: {
+                    if (pane.suppressNextClick) {
+                        pane.suppressNextClick = false
+                        return
+                    }
+                    if (pane.pickedContact !== null) {
+                        pane.clearPickedContact()
+                        return
+                    }
                     backend.openChat(jid)
                     search.text = ""
                 }
-                onPressAndHold: contactMenu.popup()
+                onPressAndHold: {
+                    if (Qt.platform.os !== "android")
+                        contactMenu.openFor(row)
+                }
+
+                scale: (Qt.platform.os === "android" && row.down) ? 0.985 : 1.0
+                Behavior on scale {
+                    enabled: Qt.platform.os === "android"
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
 
                 background: Rectangle {
-                    color: row.selected ? pane.ui.selection
+                    color: row.picked ? Qt.alpha(pane.ui.accent, 0.22)
+                         : (Qt.platform.os === "android" && row.down) ? Qt.alpha(pane.ui.accent, 0.12)
+                         : row.selected ? pane.ui.selection
                          : row.hovered || row.focusedRow ? pane.ui.hover : "transparent"
+                    Behavior on color {
+                        enabled: Qt.platform.os === "android"
+                        ColorAnimation { duration: 120 }
+                    }
                 }
 
                 TapHandler {
+                    enabled: Qt.platform.os !== "android"
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     acceptedButtons: Qt.RightButton
-                    onTapped: contactMenu.popup()
-                }
-                AppMenu {
-                    id: contactMenu
-                    AppMenuItem {
-                        text: qsTr("Set a nickname…")
-                        onTriggered: pane.aliasRequested(row.jid, row.alias, row.rosterName)
-                    }
-                    // No moving people between groups: here they're the
-                    // company's departments, set on the server.
-                    AppMenuItem {
-                        visible: !pane.searching
-                        height: visible ? implicitHeight : 0
-                        text: qsTr("Close conversation")
-                        hint: row.selected ? "Ctrl+W" : ""
-                        onTriggered: backend.closeConversation(row.jid)
-                    }
-                    // Contacts aren't removed from here: in a company the
-                    // list is everyone's, not one person's to trim.
-                    AppMenuItem {
-                        visible: row.isRoom
-                        height: visible ? implicitHeight : 0
-                        text: qsTr("Leave %1").arg(row.name)
-                        destructive: true
-                        onTriggered: backend.leaveRoom(row.jid)
-                    }
+                    onTapped: contactMenu.openFor(row)
                 }
 
                 contentItem: RowLayout {
@@ -689,6 +841,7 @@ Rectangle {
                 required property string avatar
                 required property bool isRoom
                 readonly property bool selected: jid === backend.currentChat
+                readonly property bool picked: pane.pickedContact !== null && pane.pickedContact.jid === jid
 
                 width: ListView.view.width
                 height: 48
@@ -762,6 +915,51 @@ Rectangle {
         OwnAvatar {
             compact: true
             Layout.bottomMargin: 8
+        }
+    }
+
+    // Um único menu compartilhado para todas as linhas de contatos/conversas,
+    // evitando instanciar um Popup + itens por delegado durante o scroll.
+    AppMenu {
+        id: contactMenu
+        property string targetJid: ""
+        property string targetName: ""
+        property string targetAlias: ""
+        property string targetRosterName: ""
+        property bool targetIsRoom: false
+        property bool targetSelected: false
+
+        function openFor(rowItem) {
+            targetJid = rowItem.jid
+            targetName = rowItem.name
+            targetAlias = rowItem.alias
+            targetRosterName = rowItem.rosterName
+            targetIsRoom = rowItem.isRoom
+            targetSelected = rowItem.selected
+            popup()
+        }
+
+        AppMenuItem {
+            text: qsTr("Set a nickname…")
+            onTriggered: pane.aliasRequested(contactMenu.targetJid, contactMenu.targetAlias, contactMenu.targetRosterName)
+        }
+        // No moving people between groups: here they're the
+        // company's departments, set on the server.
+        AppMenuItem {
+            visible: !pane.searching
+            height: visible ? implicitHeight : 0
+            text: qsTr("Close conversation")
+            hint: contactMenu.targetSelected ? "Ctrl+W" : ""
+            onTriggered: backend.closeConversation(contactMenu.targetJid)
+        }
+        // Contacts aren't removed from here: in a company the
+        // list is everyone's, not one person's to trim.
+        AppMenuItem {
+            visible: contactMenu.targetIsRoom
+            height: visible ? implicitHeight : 0
+            text: qsTr("Leave %1").arg(contactMenu.targetName)
+            destructive: true
+            onTriggered: backend.leaveRoom(contactMenu.targetJid)
         }
     }
 

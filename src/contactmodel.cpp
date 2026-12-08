@@ -68,6 +68,7 @@ void ContactModel::upsert(const QString &jid, const QString &name) {
     Contact &contact = m_contacts[jid];
     contact.jid = jid;
     contact.name = name;
+    contact.foldedValid = false;
     rebuild();
     emit contactChanged(jid);
 }
@@ -77,6 +78,7 @@ void ContactModel::upsertRoom(const QString &jid, const QString &name) {
     room.jid = jid;
     room.name = name;
     room.isRoom = true;
+    room.foldedValid = false;
     rebuild();
     emit contactChanged(jid);
 }
@@ -145,6 +147,7 @@ void ContactModel::ensure(const QString &jid) {
     if (m_contacts.contains(jid))
         return;
     m_contacts[jid].jid = jid;
+    m_contacts[jid].foldedValid = false;
     rebuild();
 }
 
@@ -152,6 +155,7 @@ void ContactModel::setAlias(const QString &jid, const QString &alias) {
     Contact &contact = m_contacts[jid];
     contact.jid = jid;
     contact.alias = alias.trimmed();
+    contact.foldedValid = false;
     rebuild();
     emit contactChanged(jid);
 }
@@ -217,6 +221,7 @@ void ContactModel::setGroups(const QString &jid, const QStringList &groups) {
     if (sorted == it->groups)
         return;
     it->groups = sorted;
+    it->foldedValid = false;
     rebuild();
     emit contactChanged(jid);
 }
@@ -278,6 +283,7 @@ int ContactModel::rowOf(const QString &jid) const {
 // Lowercase, without accents, so "joao" finds "João".
 static QString folded(const QString &text) {
     QString plain;
+    plain.reserve(text.size());
     const QString decomposed = text.normalized(QString::NormalizationForm_D);
     for (const QChar c : decomposed)
         if (c.category() != QChar::Mark_NonSpacing)
@@ -285,8 +291,7 @@ static QString folded(const QString &text) {
     return plain;
 }
 
-int ContactModel::fuzzyScore(const QString &needle, const QString &haystack) {
-    const QString n = folded(needle), h = folded(haystack);
+static int fuzzyScorePreFolded(const QString &n, const QString &h) {
     if (n.isEmpty())
         return 0;
     auto startsWord = [&h](qsizetype at) { return at == 0 || !h.at(at - 1).isLetterOrNumber(); };
@@ -315,6 +320,25 @@ int ContactModel::fuzzyScore(const QString &needle, const QString &haystack) {
     return score;
 }
 
+static void ensureFolded(const Contact &contact) {
+    if (contact.foldedValid)
+        return;
+    const QString roster = ContactModel::displayName(contact.jid, contact.name);
+    const QString shown = contact.alias.isEmpty() ? roster : contact.alias;
+    contact.foldedShown = folded(shown);
+    contact.foldedRoster = contact.alias.isEmpty() ? contact.foldedShown : folded(roster);
+    contact.foldedJid = folded(contact.jid);
+    contact.foldedGroups.clear();
+    contact.foldedGroups.reserve(contact.groups.size());
+    for (const QString &group : contact.groups)
+        contact.foldedGroups << folded(group);
+    contact.foldedValid = true;
+}
+
+int ContactModel::fuzzyScore(const QString &needle, const QString &haystack) {
+    return fuzzyScorePreFolded(folded(needle), folded(haystack));
+}
+
 void ContactModel::rebuild() {
     const QStringList rows = ordered(m_filter, m_browsing);
     if (rows == m_rows) {
@@ -341,68 +365,97 @@ QVariantList ContactModel::destinations(const QString &text) const {
 }
 
 QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
-    QStringList rows;
-    QHash<QString, int> scores;
+    struct Entry {
+        QString jid;
+        QString name;
+        QString section;
+        QDateTime lastActivity;
+        bool online = false;
+        int score = 0;
+    };
+    QList<Entry> entries;
+    entries.reserve(m_contacts.size());
     const QString needle = filter.trimmed();
+    const QString foldedNeedle = needle.isEmpty() ? QString() : folded(needle);
     for (const Contact &contact : std::as_const(m_contacts)) {
         if (isInactive(contact))
             continue;
+        ensureFolded(contact);
+#ifdef Q_OS_ANDROID
+        const QString &sortName = contact.foldedShown;
+#else
+        const QString sortName = contact.alias.isEmpty() ? displayName(contact.jid, contact.name) : contact.alias;
+#endif
         if (needle.isEmpty()) {
             const bool hiddenOffline = !m_showOffline && !contact.isRoom && contact.presence == "offline";
-            if (browsing ? !hiddenOffline : contact.open)
-                rows << contact.jid;
+            if (browsing ? !hiddenOffline : contact.open) {
+                QString sec;
+                if (browsing)
+                    sec = contact.isRoom ? QStringLiteral("0") : contact.groups.isEmpty() ? QStringLiteral("2") : "1" + contact.groups.first();
+                entries.push_back({contact.jid, sortName, sec, contact.lastActivity, contact.presence != "offline", 0});
+            }
             continue;
         }
-        int score = std::max({fuzzyScore(needle, nameOf(contact.jid)),
-                              fuzzyScore(needle, displayName(contact.jid, contact.name)),
-                              fuzzyScore(needle, contact.jid)});
+        int score = std::max(fuzzyScorePreFolded(foldedNeedle, contact.foldedShown),
+                             fuzzyScorePreFolded(foldedNeedle, contact.foldedJid));
+        if (!contact.alias.isEmpty())
+            score = std::max(score, fuzzyScorePreFolded(foldedNeedle, contact.foldedRoster));
         // A group's name lists its people, a little after direct matches.
-        for (const QString &group : contact.groups)
-            score = std::max(score, fuzzyScore(needle, group) - 5);
-        if (score >= 0) {
-            rows << contact.jid;
-            scores.insert(contact.jid, score);
-        }
+        for (const QString &group : contact.foldedGroups)
+            score = std::max(score, fuzzyScorePreFolded(foldedNeedle, group) - 5);
+        if (score >= 0)
+            entries.push_back({contact.jid, sortName, {}, contact.lastActivity, contact.presence != "offline", score});
     }
 
-    QCollator collator;
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    collator.setNumericMode(true);
+#ifdef Q_OS_ANDROID
+    auto cmpText = [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive);
+    };
+#else
+    static thread_local QCollator collator = [] {
+        QCollator c;
+        c.setCaseSensitivity(Qt::CaseInsensitive);
+        c.setNumericMode(true);
+        return c;
+    }();
+    auto cmpText = [&](const QString &a, const QString &b) {
+        return collator.compare(a, b);
+    };
+#endif
     if (needle.isEmpty() && browsing) {
         // The whole roster in sections: rooms, the groups in order, then
         // people without one; within each, who's around first.
-        auto section = [](const Contact &c) {
-            return c.isRoom ? QStringLiteral("0") : c.groups.isEmpty() ? QStringLiteral("2") : "1" + c.groups.first();
-        };
-        std::sort(rows.begin(), rows.end(), [&](const QString &a, const QString &b) {
-            const Contact &ca = *m_contacts.constFind(a), &cb = *m_contacts.constFind(b);
-            const int bySection = collator.compare(section(ca), section(cb));
+        std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+            const int bySection = cmpText(a.section, b.section);
             if (bySection != 0)
                 return bySection < 0;
-            const bool onlineA = ca.presence != "offline", onlineB = cb.presence != "offline";
-            if (onlineA != onlineB)
-                return onlineA;
-            return collator.compare(nameOf(ca.jid), nameOf(cb.jid)) < 0;
+            if (a.online != b.online)
+                return a.online;
+            return cmpText(a.name, b.name) < 0;
         });
     } else if (needle.isEmpty()) {
         // Open conversations: the latest activity first, as in Gajim.
-        std::sort(rows.begin(), rows.end(), [&](const QString &a, const QString &b) {
-            const Contact &ca = *m_contacts.constFind(a), &cb = *m_contacts.constFind(b);
-            if (ca.lastActivity != cb.lastActivity)
-                return ca.lastActivity > cb.lastActivity;
-            return collator.compare(nameOf(ca.jid), nameOf(cb.jid)) < 0;
+        std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+            if (a.lastActivity != b.lastActivity)
+                return a.lastActivity > b.lastActivity;
+            return cmpText(a.name, b.name) < 0;
         });
-    } else std::sort(rows.begin(), rows.end(), [&](const QString &a, const QString &b) {
-        const Contact &ca = *m_contacts.constFind(a), &cb = *m_contacts.constFind(b);
-        // The closest match first; among equals, people who are around.
-        if (scores.value(a) != scores.value(b))
-            return scores.value(a) > scores.value(b);
-        const bool onlineA = ca.presence != "offline", onlineB = cb.presence != "offline";
-        if (onlineA != onlineB)
-            return onlineA;
-        const int order = collator.compare(nameOf(ca.jid), nameOf(cb.jid));
-        return order != 0 ? order < 0 : a < b;
-    });
+    } else {
+        std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+            // The closest match first; among equals, people who are around.
+            if (a.score != b.score)
+                return a.score > b.score;
+            if (a.online != b.online)
+                return a.online;
+            const int order = cmpText(a.name, b.name);
+            return order != 0 ? order < 0 : a.jid < b.jid;
+        });
+    }
+
+    QStringList rows;
+    rows.reserve(entries.size());
+    for (const Entry &entry : entries)
+        rows << entry.jid;
     return rows;
 }
 

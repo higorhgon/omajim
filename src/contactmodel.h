@@ -31,6 +31,12 @@ struct Contact {
     QString draft;
     // The last time Omajim saw them around, or first met them in the roster.
     QDateTime seen;
+    // Cached lowercase accent-free strings for instant fuzzy search.
+    mutable QString foldedShown;
+    mutable QString foldedRoster;
+    mutable QString foldedJid;
+    mutable QStringList foldedGroups;
+    mutable bool foldedValid = false;
 };
 
 // The sidebar. Without a search it lists the open conversations, newest

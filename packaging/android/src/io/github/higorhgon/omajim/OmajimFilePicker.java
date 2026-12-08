@@ -1,16 +1,22 @@
 package io.github.higorhgon.omajim;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class OmajimFilePicker {
     public static final int REQUEST_CODE = 0x0A11;
+    public static final int REQUEST_CODE_STICKERS = 0x0A12;
 
     private OmajimFilePicker() {}
 
@@ -31,7 +37,86 @@ public final class OmajimFilePicker {
         return true;
     }
 
+    public static boolean openWhatsAppStickers(Activity activity) {
+        if (activity == null) {
+            return false;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.setType("image/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/webp", "image/png", "image/gif"});
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Uri initial = DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents",
+                            "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers");
+                    intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
+                }
+                activity.startActivityForResult(intent, REQUEST_CODE_STICKERS);
+            } catch (Exception e) {
+                nativeOnStickersPicked("");
+            }
+        });
+        return true;
+    }
+
     public static boolean handleActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_CODE_STICKERS) {
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                nativeOnStickersPicked("");
+                return true;
+            }
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); ++i) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) {
+                        uris.add(u);
+                    }
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) {
+                nativeOnStickersPicked("");
+                return true;
+            }
+            new Thread(() -> {
+                File dir = new File(activity.getCacheDir(), "wa_stickers");
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                StringBuilder joined = new StringBuilder();
+                int idx = 0;
+                for (Uri uri : uris) {
+                    try {
+                        String name = (++idx) + "_" + resolveName(activity, uri);
+                        File outFile = new File(dir, name);
+                        try (InputStream in = activity.getContentResolver().openInputStream(uri);
+                             FileOutputStream out = new FileOutputStream(outFile)) {
+                            if (in == null) {
+                                continue;
+                            }
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                            }
+                        }
+                        if (joined.length() > 0) {
+                            joined.append('\n');
+                        }
+                        joined.append(outFile.getAbsolutePath());
+                    } catch (Exception ignored) {
+                    }
+                }
+                nativeOnStickersPicked(joined.toString());
+            }).start();
+            return true;
+        }
         if (requestCode != REQUEST_CODE) {
             return false;
         }
@@ -87,4 +172,5 @@ public final class OmajimFilePicker {
 
     private static native void nativeOnPicked(String path);
     private static native void nativeOnFailed(String error);
+    private static native void nativeOnStickersPicked(String joinedPaths);
 }

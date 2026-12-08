@@ -120,7 +120,7 @@ Item {
                     onTextChanged: {
                         const uri = text.trim()
                         if (uri.startsWith("omajim://login?")
-                            || uri.startsWith("https://github.com/higorhgon/omajim/releases/latest#")) {
+                            || (uri.startsWith("https://github.com/higorhgon/omajim/releases/") && uri.indexOf("#") > 0)) {
                             text = ""
                             backend.signInWithLink(uri)
                         }

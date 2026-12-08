@@ -46,6 +46,7 @@ MouseArea {
     // itself it gets the wheel anywhere on it.
     Component.onCompleted: parent = view
     anchors.fill: parent
+    enabled: Qt.platform.os !== "android"
     acceptedButtons: Qt.NoButton
     // A MouseArea is born with an arrow of its own, and over the list this
     // one would be the pointer's always: no cursor, so the lines' show.

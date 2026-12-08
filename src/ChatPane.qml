@@ -47,6 +47,37 @@ Rectangle {
     // first, and the one shown.
     property var searchHits: []
     property int searchIndex: -1
+    // Mensagem selecionada no mobile via toque longo (barra contextual estilo WhatsApp).
+    // Suporta multi-seleção usando backend.messages.toggleSelected().
+    property var pickedLine: null
+    readonly property bool mobileSelecting: Qt.platform.os === "android"
+                                            && (pickedLine !== null || backend.messages.selectedCount > 0)
+    readonly property int selectedCount: backend.messages.selectedCount
+    function clearPickedLine() {
+        if (pickedLine === null && backend.messages.selectedCount === 0)
+            return false
+        pickedLine = null
+        backend.messages.clearSelection()
+        return true
+    }
+    function closePopups() {
+        let closed = false
+        for (const p of [emojiPicker, participantsPopup, completionPopup]) {
+            if (p && p.visible) {
+                p.close()
+                closed = true
+            }
+        }
+        return closed
+    }
+    function toggleMobilePick(info) {
+        backend.messages.toggleSelected(info.messageId)
+        if (backend.messages.selectedCount === 0) {
+            pickedLine = null
+        } else if (backend.messages.selectedCount === 1) {
+            pickedLine = info
+        }
+    }
 
     function openSearch() {
         searchBar.visible = true
@@ -289,6 +320,10 @@ Rectangle {
 
     // An emoji into the message, where the cursor is.
     function pickEmojiForMessage() {
+        if (Qt.platform.os === "android") {
+            composer.focus = false
+            Qt.inputMethod.hide()
+        }
         emojiPicker.openAt(emojiButton, emoji => pane.insertInComposer(emoji), pane.sendSmiley)
     }
 
@@ -330,6 +365,7 @@ Rectangle {
     Connections {
         target: backend
         function onCurrentChatChanged() {
+            pane.clearPickedLine()
             pane.closeCompletion()
             pane.restoreDraft()
             searchBar.visible = false
@@ -390,7 +426,133 @@ Rectangle {
         visible: backend.currentChat !== ""
         spacing: 0
 
+        // Barra contextual no topo ao segurar uma ou mais mensagens no mobile (estilo WhatsApp).
+        ColumnLayout {
+            visible: pane.mobileSelecting
+            Layout.fillWidth: true
+            spacing: 0
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 60
+                color: Qt.tint(pane.ui.panel, Qt.alpha(pane.ui.accent, 0.16))
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 8
+                    spacing: 6
+
+                    IconButton {
+                        implicitWidth: 44
+                        implicitHeight: 44
+                        iconName: "chevron-left"
+                        description: qsTr("Cancel")
+                        onClicked: pane.clearPickedLine()
+                    }
+                    Label {
+                        text: pane.selectedCount > 0 ? String(pane.selectedCount) : "1"
+                        color: pane.ui.foreground
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Item { Layout.fillWidth: true }
+                    IconButton {
+                        visible: pane.selectedCount <= 1 && pane.pickedLine !== null
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        iconName: "reply"
+                        description: qsTr("Reply")
+                        onClicked: {
+                            const m = pane.pickedLine
+                            pane.clearPickedLine()
+                            if (m)
+                                backend.startReply(m.messageId)
+                        }
+                    }
+                    IconButton {
+                        visible: pane.selectedCount <= 1 && pane.pickedLine !== null && pane.pickedLine.editable
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        iconName: "edit"
+                        description: qsTr("Edit")
+                        onClicked: {
+                            const m = pane.pickedLine
+                            pane.clearPickedLine()
+                            if (m)
+                                messages.editMessage(m.messageId)
+                        }
+                    }
+                    IconButton {
+                        visible: pane.selectedCount > 1 || (pane.pickedLine !== null && pane.pickedLine.kind === "text")
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        iconName: "copy"
+                        description: qsTr("Copy text")
+                        onClicked: {
+                            if (pane.selectedCount > 1) {
+                                backend.copySelectedMessages()
+                                pane.clearPickedLine()
+                            } else {
+                                const m = pane.pickedLine
+                                pane.clearPickedLine()
+                                if (m)
+                                    backend.copyText(m.body)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Faixa de reações rápidas logo abaixo da barra contextual (para 1 mensagem).
+            Rectangle {
+                visible: pane.selectedCount <= 1 && pane.pickedLine !== null
+                Layout.fillWidth: true
+                Layout.preferredHeight: 46
+                color: pane.ui.panel
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Repeater {
+                        model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+                        delegate: ToolButton {
+                            required property string modelData
+                            width: 40
+                            height: 40
+                            text: modelData
+                            font.pixelSize: 20
+                            background: Rectangle {
+                                radius: 20
+                                color: parent.down ? pane.ui.hover : "transparent"
+                            }
+                            onClicked: {
+                                const m = pane.pickedLine
+                                pane.clearPickedLine()
+                                if (m)
+                                    backend.toggleReaction(m.messageId, modelData)
+                            }
+                        }
+                    }
+                    IconButton {
+                        id: moreReactionsBtn
+                        width: 40
+                        height: 40
+                        iconName: "smile-plus"
+                        description: qsTr("More reactions")
+                        onClicked: {
+                            const m = pane.pickedLine
+                            pane.clearPickedLine()
+                            if (m)
+                                messages.pickReaction(moreReactionsBtn, m.messageId)
+                        }
+                    }
+                }
+            }
+        }
+
         RowLayout {
+            visible: !pane.mobileSelecting
             Layout.fillWidth: true
             Layout.preferredHeight: 60
             Layout.leftMargin: win.compact ? 6 : 20
@@ -544,12 +706,19 @@ Rectangle {
             topMargin: 16
             bottomMargin: 16
             model: backend.messages
-            boundsBehavior: Flickable.StopAtBounds
+            boundsBehavior: Qt.platform.os === "android" ? Flickable.DragAndOvershootBounds : Flickable.StopAtBounds
+            flickDeceleration: Qt.platform.os === "android" ? 1000 : 1500
+            maximumFlickVelocity: Qt.platform.os === "android" ? 8000 : 2500
+            pixelAligned: true
             // Lines just out of view are laid out ahead, so they don't
             // shift the conversation as they scroll in.
-            cacheBuffer: 1200
+            cacheBuffer: Qt.platform.os === "android" ? 2400 : 1200
             // The message a Shift+click range starts from.
             property var selectionAnchor: -1
+            readonly property var pickedLine: pane.pickedLine
+            readonly property bool mobileSelecting: pane.mobileSelecting
+            function toggleMobilePick(info) { pane.toggleMobilePick(info) }
+            function clearPickedLine() { return pane.clearPickedLine() }
 
             // A text selection that can run across messages: where it
             // started and where the pointer is now, as {row, pos}.
@@ -719,6 +888,8 @@ Rectangle {
                 return distanceToEnd < 1 && (count === 0 || itemAtIndex(count - 1) !== null)
             }
             function measureBar() {
+                if (Qt.platform.os === "android")
+                    return
                 // Lines that came while away from the end push it on.
                 if (count !== countBefore) {
                     endFirst = Math.max(0, endFirst + count - countBefore)
@@ -729,13 +900,16 @@ Rectangle {
                     endFirst = firstShown
             }
             onContentYChanged: {
-                measureBar()
+                if (Qt.platform.os !== "android")
+                    measureBar()
                 updateFloatingDay()
             }
             ScrollBar {
                 id: messagesBar
                 // Declared in the list, it would land in its content.
                 Component.onCompleted: parent = messages
+                interactive: Qt.platform.os !== "android"
+                visible: Qt.platform.os !== "android"
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -774,6 +948,7 @@ Rectangle {
                 }
                 Connections {
                     target: messages
+                    enabled: Qt.platform.os !== "android"
                     function onContentYChanged() { shownLately.restart() }
                 }
             }
@@ -796,7 +971,13 @@ Rectangle {
             // it; empty with the separator on screen. Following new lines at
             // the end isn't scrolling.
             property string floatingDay: ""
+            property real lastFloatingCheckY: -1000
             function updateFloatingDay() {
+                if (Qt.platform.os === "android") {
+                    if (Math.abs(contentY - lastFloatingCheckY) < 40)
+                        return
+                    lastFloatingCheckY = contentY
+                }
                 if (moving || !followEnd || messagesBar.pressed)
                     floatingDayHold.restart()
                 if (!floatingDayHold.running)
@@ -874,20 +1055,22 @@ Rectangle {
                 onScrolled: up => { if (up) messages.followEnd = false }
                 onSettled: messages.followEnd = messages.distanceToEnd < 24
             }
+            onMovementStarted: followEnd = false
+            onDraggingChanged: if (dragging) followEnd = false
             onMovementEnded: followEnd = distanceToEnd < 24
             onCountChanged: {
                 measureBar()
-                if (followEnd)
+                if (followEnd && !dragging && !flicking)
                     Qt.callLater(toEnd)
             }
             onContentHeightChanged: {
                 measureBar()
-                if (followEnd)
+                if (followEnd && !dragging && !flicking)
                     Qt.callLater(toEnd)
             }
             onHeightChanged: {
                 measureBar()
-                if (followEnd)
+                if (followEnd && !dragging && !flicking)
                     Qt.callLater(toEnd)
             }
             Connections {
@@ -1084,15 +1267,12 @@ Rectangle {
         Rectangle {
             id: composerFrame
             readonly property real keyboardInset: {
-                if (Qt.platform.os !== "android" || !Qt.inputMethod.visible)
+                if (Qt.platform.os !== "android")
                     return 0
                 const dpr = Screen.devicePixelRatio || 1
-                const r = Qt.inputMethod.keyboardRectangle
-                // keyboardRectangle is in physical screen pixels; convert to logical
-                // window coordinates and subtract the system navigation bar below win.
-                const kbTop = r.y / dpr
-                const winBottom = win.y + win.height
-                return Math.max(0, winBottom - kbTop)
+                if (systemInsets.imeBottom > 0)
+                    return systemInsets.imeBottom / dpr
+                return Qt.inputMethod.visible ? Qt.inputMethod.keyboardRectangle.height / dpr : 0
             }
             Layout.fillWidth: true
             Layout.leftMargin: win.compact ? 12 : 20

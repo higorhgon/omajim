@@ -13,7 +13,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QMimeDatabase>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
@@ -22,7 +24,12 @@
 #include <QXmppBitsOfBinaryIq.h>
 #include <QXmppClient.h>
 #include <QXmppTask.h>
+#include <QXmppUtils.h>
 #include <QDomElement>
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
 #include <algorithm>
 
 // A picture goes as it is up to this, so an animated GIF or WebP stays one.
@@ -58,6 +65,14 @@ QVariantList SmileyStore::own() const {
     QVariantList list;
     for (const Own &own : m_own)
         list << QVariantMap{{"shortcut", own.shortcut}, {"source", QUrl::fromLocalFile(pathOf(own.cid)).toString()}};
+    return list;
+}
+
+QList<SmileyStore::OwnEntry> SmileyStore::ownEntries() const {
+    QList<OwnEntry> list;
+    list.reserve(m_own.size());
+    for (const Own &own : m_own)
+        list << OwnEntry{own.shortcut, own.cid};
     return list;
 }
 
@@ -98,10 +113,114 @@ QString SmileyStore::add(const QString &shortcut, const QString &path) {
     m_own << Own{trimmed, cid};
     save();
     emit ownChanged();
+    emit stickerAdded(trimmed, cid);
     return {};
 }
 
+bool SmileyStore::addFromSync(const QString &shortcut, const QString &cid, const QByteArray &data) {
+    if (cid.isEmpty() || data.isEmpty() || isOwn(cid))
+        return false;
+    if (!store(cid, data))
+        return false;
+    QString name = shortcut.trimmed();
+    if (name.isEmpty() || name.contains(QRegularExpression("\\s")))
+        name = QStringLiteral(":stk-%1:").arg(cid.mid(5, 6));
+    auto hasShortcut = [this](const QString &s) {
+        return std::any_of(m_own.cbegin(), m_own.cend(), [&](const Own &o) { return o.shortcut == s; });
+    };
+    if (hasShortcut(name)) {
+        int n = 2;
+        QString candidate;
+        do {
+            candidate = QStringLiteral("%1_%2").arg(name).arg(n++);
+        } while (hasShortcut(candidate));
+        name = candidate;
+    }
+    m_own << Own{name, cid};
+    save();
+    emit ownChanged();
+    return true;
+}
+
+void SmileyStore::removeByCidFromSync(const QString &cid) {
+    const auto removed = std::remove_if(m_own.begin(), m_own.end(), [&](const Own &own) { return own.cid == cid; });
+    if (removed == m_own.end())
+        return;
+    m_own.erase(removed, m_own.end());
+    save();
+    emit ownChanged();
+}
+
+namespace {
+QPointer<SmileyStore> g_activeImportStore;
+}
+
+int SmileyStore::importFiles(const QStringList &paths) {
+    int imported = 0;
+    int nextNumber = 1;
+    auto hasShortcut = [this](const QString &shortcut) {
+        return std::any_of(m_own.cbegin(), m_own.cend(),
+                           [&](const Own &o) { return o.shortcut == shortcut; });
+    };
+    for (const QString &path : paths) {
+        if (path.isEmpty())
+            continue;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray raw = file.readAll();
+        file.close();
+        if (isOwn(cidOf(raw))) {
+            QFile::remove(path);
+            continue;
+        }
+        QString shortcut;
+        do {
+            shortcut = QStringLiteral(":wa%1:").arg(nextNumber++);
+        } while (hasShortcut(shortcut));
+        if (add(shortcut, path).isEmpty())
+            ++imported;
+        QFile::remove(path);
+    }
+    return imported;
+}
+
+void SmileyStore::importWhatsAppStickers() {
+#ifdef Q_OS_ANDROID
+    g_activeImportStore = this;
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    if (!activity.isValid())
+        return;
+    QJniObject::callStaticMethod<jboolean>(
+        "io/github/higorhgon/omajim/OmajimFilePicker",
+        "openWhatsAppStickers",
+        "(Landroid/app/Activity;)Z",
+        activity.object<jobject>());
+#endif
+}
+
+#ifdef Q_OS_ANDROID
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_higorhgon_omajim_OmajimFilePicker_nativeOnStickersPicked(JNIEnv *env, jclass, jstring value) {
+    const char *chars = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+    const QString joined = chars ? QString::fromUtf8(chars) : QString();
+    if (chars)
+        env->ReleaseStringUTFChars(value, chars);
+    if (joined.isEmpty() || !g_activeImportStore)
+        return;
+    const QStringList paths = joined.split('\n', Qt::SkipEmptyParts);
+    QMetaObject::invokeMethod(g_activeImportStore, [paths] {
+        if (g_activeImportStore)
+            g_activeImportStore->importFiles(paths);
+    }, Qt::QueuedConnection);
+}
+#endif
+
 void SmileyStore::remove(const QString &shortcut) {
+    QString removedCid;
+    for (const Own &own : m_own)
+        if (own.shortcut == shortcut)
+            removedCid = own.cid;
     const auto removed = std::remove_if(m_own.begin(), m_own.end(), [&](const Own &own) { return own.shortcut == shortcut; });
     if (removed == m_own.end())
         return;
@@ -109,6 +228,8 @@ void SmileyStore::remove(const QString &shortcut) {
     m_own.erase(removed, m_own.end());
     save();
     emit ownChanged();
+    if (!removedCid.isEmpty())
+        emit stickerRemoved(shortcut, removedCid);
 }
 
 // Whether a shortcut at a place of a text stands for a smiley: anywhere,
@@ -258,10 +379,42 @@ QStringList SmileyResponder::discoveryFeatures() const {
     // XHTML-IM QXmpp announces already; twice, Pidgin's check of our
     // capabilities' hash fails (it counts both, QXmpp one) and it takes us
     // for a client without smileys.
-    return {QStringLiteral("urn:xmpp:bob")};
+    return {QStringLiteral("urn:xmpp:bob"), QStringLiteral("urn:omajim:stickers:0+notify")};
 }
 
 bool SmileyResponder::handleStanza(const QDomElement &stanza) {
+    // Real-time PEP sticker sync events from our other devices.
+    if (stanza.tagName() == "message") {
+        const QDomElement event = stanza.firstChildElement("event");
+        if (event.namespaceURI() != "http://jabber.org/protocol/pubsub#event")
+            return false;
+        const QDomElement items = event.firstChildElement("items");
+        if (items.attribute("node") != "urn:omajim:stickers:0")
+            return false;
+        const QString from = QXmppUtils::jidToBareJid(stanza.attribute("from"));
+        const QString ownBare = client() ? client()->configuration().jidBare() : QString();
+        if (!from.isEmpty() && !ownBare.isEmpty() && from.compare(ownBare, Qt::CaseInsensitive) != 0)
+            return false;
+        for (QDomElement child = items.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+            if (child.tagName() == "retract") {
+                const QString cid = child.attribute("id");
+                if (!cid.isEmpty())
+                    m_store->removeByCidFromSync(cid);
+            } else if (child.tagName() == "item") {
+                const QDomElement sticker = child.firstChildElement("sticker");
+                if (sticker.isNull() || sticker.namespaceURI() != "urn:omajim:stickers:0")
+                    continue;
+                const QString cid = sticker.attribute("cid").isEmpty() ? child.attribute("id") : sticker.attribute("cid");
+                const QString shortcut = sticker.attribute("shortcut");
+                const QString url = sticker.attribute("url");
+                const QByteArray inlineData = QByteArray::fromBase64(sticker.text().trimmed().toLatin1());
+                if (!cid.isEmpty())
+                    emit remoteStickerReceived(shortcut, cid, url, inlineData);
+            }
+        }
+        return true;
+    }
+
     const QDomElement request = stanza.firstChildElement("data");
     if (stanza.tagName() != "iq" || stanza.attribute("type") != "get" || request.namespaceURI() != "urn:xmpp:bob")
         return false;

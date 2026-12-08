@@ -146,19 +146,71 @@ Item {
         // times its height, and the list, placing it at the end, would keep
         // recreating it as it shrinks, without end.
         width: Math.min(line.width * 0.72, line.kind === "file" ? 420
-                        : line.sticker !== "" ? Math.max(stickerImage.Layout.preferredWidth, Math.ceil(stampRow.implicitWidth) + 2,
-                                                         reactionRow.implicitWidth) + 28
+                        : line.sticker !== "" ? Math.max(stickerLoader.Layout.preferredWidth, Math.ceil(stampRow.implicitWidth) + 2,
+                                                         reactionLoader.item ? reactionLoader.item.implicitWidth : 0) + 28
                         : measure.implicitWidth <= 0 ? line.width * 0.72
                         : Math.max(Math.ceil(measure.implicitWidth) + 2, Math.ceil(senderMeasure.implicitWidth) + 2,
-                                   line.reply && line.reply.id ? 220 : 64, reactionRow.implicitWidth,
+                                   line.reply && line.reply.id ? 220 : 64,
+                                   reactionLoader.item ? reactionLoader.item.implicitWidth : 0,
                                    Math.ceil(stampRow.implicitWidth) + 2) + 28)
         height: content.implicitHeight + 20
         radius: theme.radius
         // Ours in a tint of the accent, theirs on the theme's button color.
+        readonly property bool holding: Qt.platform.os === "android" && androidBubbleTap.pressed
+        scale: holding ? 0.975 : 1.0
+        Behavior on scale {
+            enabled: Qt.platform.os === "android"
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
         color: line.selected ? Qt.tint(line.ui.background, Qt.alpha(line.ui.accent, 0.3))
+             : holding ? Qt.tint(line.ui.background, Qt.alpha(line.ui.accent, 0.22))
              : line.outgoing ? Qt.tint(line.ui.background, Qt.alpha(line.ui.accent, 0.16)) : line.ui.button
+        Behavior on color {
+            enabled: Qt.platform.os === "android"
+            ColorAnimation { duration: 120 }
+        }
         border.color: line.selected ? line.ui.accent : line.outgoing ? Qt.alpha(line.ui.accent, 0.4) : "transparent"
         border.width: line.selected ? 2 : 1
+
+        // On Android, TapHandler lives inside bubble (not full-width line) so
+        // system edge-swipe Back gestures never trigger press/long-press on a bubble,
+        // and never steals vertical scroll drags from the ListView.
+        TapHandler {
+            id: androidBubbleTap
+            enabled: Qt.platform.os === "android"
+            gesturePolicy: TapHandler.DragThreshold
+            longPressThreshold: 0.38
+            onTapped: eventPoint => {
+                const view = line.ListView.view
+                if (view && view.mobileSelecting) {
+                    view.toggleMobilePick({
+                        messageId: line.messageId,
+                        body: line.body,
+                        kind: line.kind,
+                        editable: backend.canEdit(line.messageId)
+                    })
+                    return
+                }
+                if (line.kind !== "text")
+                    return
+                const point = bubble.mapToItem(bodyText, eventPoint.position.x, eventPoint.position.y)
+                const link = bodyText.linkAt(point.x, point.y)
+                if (link !== "")
+                    backend.openLink(link)
+            }
+            onLongPressed: {
+                Qt.inputMethod.hide()
+                const view = line.ListView.view
+                if (view) {
+                    view.toggleMobilePick({
+                        messageId: line.messageId,
+                        body: line.body,
+                        kind: line.kind,
+                        editable: backend.canEdit(line.messageId)
+                    })
+                }
+            }
+        }
 
         ColumnLayout {
             id: content
@@ -184,68 +236,78 @@ Item {
             }
 
             // The line this one answers; a click scrolls to it.
-            Rectangle {
-                id: quote
+            Loader {
+                id: quoteLoader
                 Layout.fillWidth: true
-                visible: !!(line.reply && line.reply.id)
-                implicitHeight: quoteColumn.implicitHeight + 12
-                radius: Math.min(4, theme.radius)
-                color: Qt.alpha(line.ui.background, 0.6)
+                active: !!(line.reply && line.reply.id)
+                visible: active
+                sourceComponent: Rectangle {
+                    id: quote
+                    implicitHeight: quoteColumn.implicitHeight + 12
+                    radius: Math.min(4, theme.radius)
+                    color: Qt.alpha(line.ui.background, 0.6)
 
-                Rectangle {
-                    width: 3
-                    height: parent.height
-                    color: line.ui.accent
-                }
-                ColumnLayout {
-                    id: quoteColumn
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    anchors.leftMargin: 12
-                    spacing: 1
-                    Label {
-                        Layout.fillWidth: true
-                        visible: text !== ""
-                        text: line.reply ? line.reply.name || "" : ""
+                    Rectangle {
+                        width: 3
+                        height: parent.height
                         color: line.ui.accent
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        text: line.reply ? line.reply.text || "" : ""
-                        color: line.ui.muted
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                        maximumLineCount: 2
-                        wrapMode: Text.Wrap
+                    ColumnLayout {
+                        id: quoteColumn
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        anchors.leftMargin: 12
+                        spacing: 1
+                        Label {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: line.reply ? line.reply.name || "" : ""
+                            color: line.ui.accent
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: line.reply ? line.reply.text || "" : ""
+                            color: line.ui.muted
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            maximumLineCount: 2
+                            wrapMode: Text.Wrap
+                        }
                     }
-                }
-                TapHandler {
-                    onTapped: {
-                        const row = backend.messages.rowOfMessage(line.reply.id)
-                        if (row >= 0)
-                            line.ListView.view.showRow(row)
+                    TapHandler {
+                        onTapped: {
+                            const row = backend.messages.rowOfMessage(line.reply.id)
+                            if (row >= 0)
+                                line.ListView.view.showRow(row)
+                        }
                     }
                 }
             }
 
             // A message that's a custom smiley alone, large, as ZapFast shows
             // a sticker; a GIF or WebP plays.
-            AnimatedImage {
-                id: stickerImage
-                visible: line.sticker !== ""
-                source: line.sticker
-                // Up to 160 a side, keeping its shape (from the picture's own
-                // size: an Image's implicit one follows what it's given).
-                readonly property real fit: sourceSize.width > 0
-                                            ? Math.min(160 / sourceSize.width, 160 / sourceSize.height) : 0
-                Layout.preferredWidth: Math.round(sourceSize.width * fit)
-                Layout.preferredHeight: Math.round(sourceSize.height * fit)
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: Qt.platform.os !== "android"
+            Loader {
+                id: stickerLoader
+                active: line.sticker !== ""
+                visible: active
+                Layout.preferredWidth: item ? item.fitWidth : 0
+                Layout.preferredHeight: item ? item.fitHeight : 0
+                sourceComponent: AnimatedImage {
+                    id: stickerImage
+                    source: line.sticker
+                    // Up to 160 a side, keeping its shape (from the picture's own
+                    // size: an Image's implicit one follows what it's given).
+                    readonly property real fit: sourceSize.width > 0
+                                                ? Math.min(160 / sourceSize.width, 160 / sourceSize.height) : 0
+                    readonly property int fitWidth: Math.round(sourceSize.width * fit)
+                    readonly property int fitHeight: Math.round(sourceSize.height * fit)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: Qt.platform.os !== "android"
+                }
             }
 
             // Escaped and linkified in C++; a link opens in the browser.
@@ -262,8 +324,12 @@ Item {
                 textFormat: TextEdit.RichText
                 readOnly: true
                 // Selection is the conversation's, so it can run across
-                // messages; the pointer below drives it.
+                // messages; the pointer below drives it. On Android, disable
+                // input handling on TextEdit completely so touches never focus
+                // it or steal drags from the ListView.
                 selectByMouse: false
+                activeFocusOnPress: false
+                enabled: Qt.platform.os !== "android"
                 persistentSelection: true
                 wrapMode: TextEdit.Wrap
                 color: line.ui.foreground
@@ -275,237 +341,257 @@ Item {
                 font.pixelSize: 14
             }
 
-            // A picture as a file: the picture fills the bubble, with the
-            // name, size, and actions over its lower edge, as in Gajim.
-            Item {
-                id: pictureCard
-                visible: line.kind === "file" && line.preview !== "" && picture.status === Image.Ready
+            // File attachment UI (picture card or generic file row), loaded
+            // lazily only for file messages to keep text bubbles lightweight.
+            Loader {
+                id: fileLoader
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(260, picture.implicitWidth > 0
-                                        ? width * picture.implicitHeight / picture.implicitWidth : 0)
+                active: line.kind === "file"
+                visible: active
+                sourceComponent: ColumnLayout {
+                    spacing: 0
+                    readonly property alias pictureCard: pictureCard
+                    readonly property alias pictureBar: pictureBar
+                    readonly property alias fileBadge: fileBadge
+                    readonly property alias fileName: fileName
 
-                Image {
-                    id: picture
-                    anchors.fill: parent
-                    source: line.preview
-                    sourceSize.width: 700
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    smooth: true
-                    mipmap: Qt.platform.os !== "android"
-                    TapHandler { onTapped: backend.openFile(line.localPath) }
-                }
+                    // A picture as a file: the picture fills the bubble, with the
+                    // name, size, and actions over its lower edge, as in Gajim.
+                    Item {
+                        id: pictureCard
+                        visible: line.preview !== "" && picture.status === Image.Ready
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(260, picture.implicitWidth > 0
+                                                ? width * picture.implicitHeight / picture.implicitWidth : 0)
 
-                Rectangle {
-                    id: pictureBar
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 46
-                    color: Qt.rgba(0, 0, 0, 0.6)
+                        Image {
+                            id: picture
+                            anchors.fill: parent
+                            source: line.preview
+                            sourceSize.width: 700
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            smooth: true
+                            mipmap: Qt.platform.os !== "android"
+                            TapHandler { onTapped: backend.openFile(line.localPath) }
+                        }
 
+                        Rectangle {
+                            id: pictureBar
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 46
+                            color: Qt.rgba(0, 0, 0, 0.6)
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 4
+                                spacing: 4
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: line.body
+                                        color: "white"
+                                        font.pixelSize: 12
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: line.fileDetails
+                                        color: Qt.rgba(1, 1, 1, 0.75)
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                Repeater {
+                                    model: line.fileActions
+                                    delegate: IconButton {
+                                        id: pictureAction
+                                        required property var modelData
+                                        implicitWidth: 34
+                                        implicitHeight: 34
+                                        pointerOver: line.pointerOver(pictureAction)
+                                        iconName: modelData.icon
+                                        description: modelData.label
+                                        ink: "white"
+                                        framed: true
+                                        frameColor: Qt.rgba(1, 1, 1, 0.14)
+                                        onClicked: line.runFileAction(modelData.action)
+                                    }
+                                }
+                            }
+                            // Progress along the very bottom while it moves.
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                visible: line.busy
+                                width: parent.width * line.progress
+                                height: 3
+                                color: line.ui.accent
+                            }
+                        }
+                    }
+
+                    // Any other file: its kind, name, and size, with the actions on
+                    // the right, as in Gajim.
                     RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 4
-                        spacing: 4
+                        visible: !pictureCard.visible
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        Rectangle {
+                            id: fileBadge
+                            Layout.alignment: Qt.AlignTop
+                            implicitWidth: 48
+                            implicitHeight: 48
+                            radius: Math.min(4, theme.radius)
+                            color: line.ui.background
+                            border.color: line.ui.border
+                            AppIcon {
+                                anchors.centerIn: parent
+                                width: 26
+                                height: 26
+                                name: line.fileIcon
+                                color: line.ui.accent
+                            }
+                            TapHandler { onTapped: if (line.localPath !== "") backend.openFile(line.localPath) }
+                        }
+
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 0
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 3
+
+                            // The whole name, as Gajim shows it, over two lines at most.
                             Label {
+                                id: fileName
                                 Layout.fillWidth: true
                                 text: line.body
-                                color: "white"
-                                font.pixelSize: 12
+                                color: line.ui.foreground
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 2
                                 elide: Text.ElideMiddle
+                                TapHandler { onTapped: if (line.localPath !== "") backend.openFile(line.localPath) }
                             }
                             Label {
                                 Layout.fillWidth: true
                                 text: line.fileDetails
-                                color: Qt.rgba(1, 1, 1, 0.75)
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
+                                wrapMode: Text.Wrap
+                                color: line.transferState === "failed" ? line.ui.error : line.ui.muted
+                                font.pixelSize: 12
+                            }
+                            // A thin bar in the accent, like Hype's export progress.
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 2
+                                visible: line.busy
+                                implicitHeight: 3
+                                radius: 1.5
+                                color: line.ui.border
+                                Rectangle {
+                                    width: parent.width * line.progress
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: line.ui.accent
+                                }
+                            }
+                            // A direct transfer waits for an answer.
+                            RowLayout {
+                                Layout.topMargin: 4
+                                visible: !line.outgoing && line.transferState === "offered"
+                                spacing: 8
+                                AppButton {
+                                    id: acceptButton
+                                    primary: true
+                                    implicitHeight: 32
+                                    pointerOver: line.pointerOver(acceptButton)
+                                    text: qsTr("Accept")
+                                    onClicked: backend.acceptFile(line.messageId)
+                                }
+                                AppButton {
+                                    id: declineButton
+                                    flat: true
+                                    implicitHeight: 32
+                                    pointerOver: line.pointerOver(declineButton)
+                                    text: qsTr("Decline")
+                                    onClicked: backend.refuseFile(line.messageId)
+                                }
                             }
                         }
+
                         Repeater {
                             model: line.fileActions
                             delegate: IconButton {
-                                id: pictureAction
+                                id: fileAction
                                 required property var modelData
-                                implicitWidth: 34
-                                implicitHeight: 34
-                                pointerOver: line.pointerOver(pictureAction)
+                                Layout.alignment: Qt.AlignVCenter
+                                pointerOver: line.pointerOver(fileAction)
                                 iconName: modelData.icon
                                 description: modelData.label
-                                ink: "white"
                                 framed: true
-                                frameColor: Qt.rgba(1, 1, 1, 0.14)
+                                frameColor: line.ui.background
                                 onClicked: line.runFileAction(modelData.action)
                             }
                         }
-                    }
-                    // Progress along the very bottom while it moves.
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        visible: line.busy
-                        width: parent.width * line.progress
-                        height: 3
-                        color: line.ui.accent
-                    }
-                }
-            }
-
-            // Any other file: its kind, name, and size, with the actions on
-            // the right, as in Gajim.
-            RowLayout {
-                visible: line.kind === "file" && !pictureCard.visible
-                Layout.fillWidth: true
-                spacing: 12
-
-                Rectangle {
-                    id: fileBadge
-                    Layout.alignment: Qt.AlignTop
-                    implicitWidth: 48
-                    implicitHeight: 48
-                    radius: Math.min(4, theme.radius)
-                    color: line.ui.background
-                    border.color: line.ui.border
-                    AppIcon {
-                        anchors.centerIn: parent
-                        width: 26
-                        height: 26
-                        name: line.fileIcon
-                        color: line.ui.accent
-                    }
-                    TapHandler { onTapped: if (line.localPath !== "") backend.openFile(line.localPath) }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    spacing: 3
-
-                    // The whole name, as Gajim shows it, over two lines at most.
-                    Label {
-                        id: fileName
-                        Layout.fillWidth: true
-                        text: line.body
-                        color: line.ui.foreground
-                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                        maximumLineCount: 2
-                        elide: Text.ElideMiddle
-                        TapHandler { onTapped: if (line.localPath !== "") backend.openFile(line.localPath) }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: line.fileDetails
-                        wrapMode: Text.Wrap
-                        color: line.transferState === "failed" ? line.ui.error : line.ui.muted
-                        font.pixelSize: 12
-                    }
-                    // A thin bar in the accent, like Hype's export progress.
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 2
-                        visible: line.busy
-                        implicitHeight: 3
-                        radius: 1.5
-                        color: line.ui.border
-                        Rectangle {
-                            width: parent.width * line.progress
-                            height: parent.height
-                            radius: parent.radius
-                            color: line.ui.accent
-                        }
-                    }
-                    // A direct transfer waits for an answer.
-                    RowLayout {
-                        Layout.topMargin: 4
-                        visible: !line.outgoing && line.transferState === "offered"
-                        spacing: 8
-                        AppButton {
-                            id: acceptButton
-                            primary: true
-                            implicitHeight: 32
-                            pointerOver: line.pointerOver(acceptButton)
-                            text: qsTr("Accept")
-                            onClicked: backend.acceptFile(line.messageId)
-                        }
-                        AppButton {
-                            id: declineButton
-                            flat: true
-                            implicitHeight: 32
-                            pointerOver: line.pointerOver(declineButton)
-                            text: qsTr("Decline")
-                            onClicked: backend.refuseFile(line.messageId)
-                        }
-                    }
-                }
-
-                Repeater {
-                    model: line.fileActions
-                    delegate: IconButton {
-                        id: fileAction
-                        required property var modelData
-                        Layout.alignment: Qt.AlignVCenter
-                        pointerOver: line.pointerOver(fileAction)
-                        iconName: modelData.icon
-                        description: modelData.label
-                        framed: true
-                        frameColor: line.ui.background
-                        onClicked: line.runFileAction(modelData.action)
                     }
                 }
             }
 
             // Reactions, one chip per emoji; a click adds or takes back ours.
-            Flow {
-                id: reactionRow
+            Loader {
+                id: reactionLoader
                 Layout.fillWidth: true
-                visible: line.reactions && line.reactions.length > 0
-                spacing: 6
-                Repeater {
-                    model: line.reactions || []
-                    delegate: Rectangle {
-                        id: chip
-                        required property var modelData
-                        implicitWidth: chipLabel.implicitWidth + 16
+                active: !!(line.reactions && line.reactions.length > 0)
+                visible: active
+                sourceComponent: Flow {
+                    id: reactionRow
+                    spacing: 6
+                    Repeater {
+                        model: line.reactions || []
+                        delegate: Rectangle {
+                            id: chip
+                            required property var modelData
+                            implicitWidth: chipLabel.implicitWidth + 16
+                            implicitHeight: 24
+                            radius: Math.min(4, theme.radius)
+                            readonly property bool lit: line.pointerOver(chip)
+                            color: modelData.mine ? Qt.alpha(line.ui.accent, lit ? 0.4 : 0.25) : lit ? line.ui.hover : line.ui.background
+                            border.color: modelData.mine ? line.ui.accent : line.ui.border
+                            Label {
+                                id: chipLabel
+                                anchors.centerIn: parent
+                                text: "%1 %2".arg(chip.modelData.emoji).arg(chip.modelData.count)
+                                color: line.ui.foreground
+                                font.pixelSize: 12
+                            }
+                            ToolTip.visible: lit
+                            ToolTip.text: chip.modelData.who
+                            TapHandler { onTapped: backend.toggleReaction(line.messageId, chip.modelData.emoji) }
+                        }
+                    }
+                    // Any other emoji, from the picker, as Gajim's reactions bar.
+                    Rectangle {
+                        id: addChip
+                        implicitWidth: 34
                         implicitHeight: 24
                         radius: Math.min(4, theme.radius)
-                        readonly property bool lit: line.pointerOver(chip)
-                        color: modelData.mine ? Qt.alpha(line.ui.accent, lit ? 0.4 : 0.25) : lit ? line.ui.hover : line.ui.background
-                        border.color: modelData.mine ? line.ui.accent : line.ui.border
-                        Label {
-                            id: chipLabel
+                        readonly property bool lit: line.pointerOver(addChip)
+                        color: lit ? line.ui.hover : line.ui.background
+                        border.color: line.ui.border
+                        AppIcon {
                             anchors.centerIn: parent
-                            text: "%1 %2".arg(chip.modelData.emoji).arg(chip.modelData.count)
-                            color: line.ui.foreground
-                            font.pixelSize: 12
+                            width: 15
+                            height: 15
+                            name: "smile-plus"
+                            color: line.ui.muted
                         }
                         ToolTip.visible: lit
-                        ToolTip.text: chip.modelData.who
-                        TapHandler { onTapped: backend.toggleReaction(line.messageId, chip.modelData.emoji) }
+                        ToolTip.text: qsTr("Add a reaction")
+                        TapHandler { onTapped: line.ListView.view.pickReaction(addChip, line.messageId) }
                     }
-                }
-                // Any other emoji, from the picker, as Gajim's reactions bar.
-                Rectangle {
-                    id: addChip
-                    implicitWidth: 34
-                    implicitHeight: 24
-                    radius: Math.min(4, theme.radius)
-                    readonly property bool lit: line.pointerOver(addChip)
-                    color: lit ? line.ui.hover : line.ui.background
-                    border.color: line.ui.border
-                    AppIcon {
-                        anchors.centerIn: parent
-                        width: 15
-                        height: 15
-                        name: "smile-plus"
-                        color: line.ui.muted
-                    }
-                    ToolTip.visible: lit
-                    ToolTip.text: qsTr("Add a reaction")
-                    TapHandler { onTapped: line.ListView.view.pickReaction(addChip, line.messageId) }
                 }
             }
 
@@ -560,41 +646,47 @@ Item {
 
     // Answer and react, beside the bubble while the pointer is over it or
     // them, as in ZapFast: on the side facing the middle, centered on the
-    // bubble, the reaction next to it.
-    Item {
-        id: hoverZone
-        readonly property real gap: 6
-        x: line.outgoing ? bubble.x - quickActions.width - gap : bubble.x
-        width: bubble.width + quickActions.width + gap
-        height: bubble.height
-        HoverHandler { id: lineHover }
+    // bubble, the reaction next to it. Disabled on Android (no hover).
+    Loader {
+        id: hoverZoneLoader
+        active: Qt.platform.os !== "android"
+        sourceComponent: Item {
+            id: hoverZone
+            readonly property bool hovered: lineHover.hovered
+            readonly property point hoverPos: lineHover.point.position
+            readonly property real gap: 6
+            x: line.outgoing ? bubble.x - quickActions.width - gap : bubble.x
+            width: bubble.width + quickActions.width + gap
+            height: bubble.height
+            HoverHandler { id: lineHover }
 
-        Row {
-            id: quickActions
-            x: line.outgoing ? 0 : bubble.width + hoverZone.gap
-            anchors.verticalCenter: parent.verticalCenter
-            layoutDirection: line.outgoing ? Qt.RightToLeft : Qt.LeftToRight
-            spacing: 2
-            // Not while dragging a selection across it.
-            readonly property bool shown: lineHover.hovered && !pointer.pressed
-            opacity: shown ? 1 : 0
-            enabled: shown
-            Behavior on opacity { NumberAnimation { duration: 90 } }
+            Row {
+                id: quickActions
+                x: line.outgoing ? 0 : bubble.width + hoverZone.gap
+                anchors.verticalCenter: parent.verticalCenter
+                layoutDirection: line.outgoing ? Qt.RightToLeft : Qt.LeftToRight
+                spacing: 2
+                // Not while dragging a selection across it.
+                readonly property bool shown: lineHover.hovered && !pointer.pressed
+                opacity: shown ? 1 : 0
+                enabled: shown
+                Behavior on opacity { NumberAnimation { duration: 90 } }
 
-            IconButton {
-                id: reactButton
-                implicitWidth: 30
-                implicitHeight: 30
-                iconName: "smile"
-                description: qsTr("React")
-                onClicked: line.ListView.view.pickReaction(reactButton, line.messageId)
-            }
-            IconButton {
-                implicitWidth: 30
-                implicitHeight: 30
-                iconName: "reply"
-                description: qsTr("Reply")
-                onClicked: backend.startReply(line.messageId)
+                IconButton {
+                    id: reactButton
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    iconName: "smile"
+                    description: qsTr("React")
+                    onClicked: line.ListView.view.pickReaction(reactButton, line.messageId)
+                }
+                IconButton {
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    iconName: "reply"
+                    description: qsTr("Reply")
+                    onClicked: backend.startReply(line.messageId)
+                }
             }
         }
     }
@@ -603,9 +695,10 @@ Item {
     // the bubble keeps hover from reaching what's under it, so its buttons
     // and chips light up from this instead.
     function pointerOver(item) {
-        if (!lineHover.hovered || !item.visible)
+        const hz = hoverZoneLoader.item
+        if (!hz || !hz.hovered || !item || !item.visible)
             return false
-        const point = hoverZone.mapToItem(item, lineHover.point.position.x, lineHover.point.position.y)
+        const point = hz.mapToItem(item, hz.hoverPos.x, hz.hoverPos.y)
         return item.contains(point)
     }
 
@@ -701,6 +794,7 @@ Item {
     MouseArea {
         id: pointer
         anchors.fill: bubble
+        enabled: Qt.platform.os !== "android"
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         // Otherwise the list takes the drag over after a few pixels to scroll.
         preventStealing: true
@@ -726,8 +820,8 @@ Item {
         function onControl(x, y) {
             if (line.kind !== "text")
                 return true
-            const over = item => item.visible && item.contains(mapToItem(item, x, y))
-            return over(quote) || over(reactionRow)
+            const over = item => item && item.visible && item.contains(mapToItem(item, x, y))
+            return over(quoteLoader.item) || over(reactionLoader.item)
         }
 
         // Covering the bubble, this area's cursor is the one that shows, so
@@ -735,33 +829,36 @@ Item {
         // text's bubble, as in ZapFast, wherever a drag would select; a hand
         // on links and on what opens or reacts.
         function cursorAt(x, y) {
-            const over = item => item.visible && item.contains(mapToItem(item, x, y))
+            const over = item => item && item.visible && item.contains(mapToItem(item, x, y))
             if (line.kind === "text") {
-                if (over(quote))
+                if (over(quoteLoader.item))
                     return Qt.PointingHandCursor
-                if (over(reactionRow)) {
-                    const point = mapToItem(reactionRow, x, y)
-                    return reactionRow.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                const rx = reactionLoader.item
+                if (over(rx)) {
+                    const point = mapToItem(rx, x, y)
+                    return rx.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
                 }
                 const point = mapToItem(bodyText, x, y)
                 return over(bodyText) && bodyText.linkAt(point.x, point.y) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
             }
-            if (line.localPath !== "" && (over(pictureCard) && !over(pictureBar) || over(fileBadge) || over(fileName)))
+            const fl = fileLoader.item
+            if (fl && line.localPath !== "" && (over(fl.pictureCard) && !over(fl.pictureBar) || over(fl.fileBadge) || over(fl.fileName)))
                 return Qt.PointingHandCursor
             return Qt.ArrowCursor
         }
         cursorShape: {
             if (pressed && !picking && line.kind === "text")
                 return Qt.IBeamCursor
-            if (!lineHover.hovered)
+            const hz = hoverZoneLoader.item
+            if (!hz || !hz.hovered)
                 return Qt.ArrowCursor
-            const point = hoverZone.mapToItem(pointer, lineHover.point.position.x, lineHover.point.position.y)
+            const point = hz.mapToItem(pointer, hz.hoverPos.x, hz.hoverPos.y)
             return cursorAt(point.x, point.y)
         }
 
         onPressed: mouse => {
             if (mouse.button === Qt.RightButton) {
-                lineMenu.popup()
+                line.openLineMenu()
                 mouse.accepted = true
                 return
             }
@@ -797,6 +894,12 @@ Item {
                 mouse.accepted = false
                 return
             }
+            if (Qt.platform.os === "android") {
+                // On mobile touchscreens, dragging scrolls the list; long-press
+                // opens the message menu and tap opens links.
+                view.clearTextSelection()
+                return
+            }
             const atLine = mapToItem(line, mouse.x, mouse.y)
             const pos = line.textPosition(atLine.x, atLine.y)
             // The third click picks the whole line under it, as in ZapFast;
@@ -814,9 +917,16 @@ Item {
         onPositionChanged: mouse => {
             if (!pressed || mouse.buttons !== Qt.LeftButton)
                 return
-            dragged = dragged || Math.abs(mouse.x - pressedAt.x) + Math.abs(mouse.y - pressedAt.y) > 4
-            if (dragged)
+            const threshold = Qt.platform.os === "android" ? 8 : 4
+            dragged = dragged || Math.abs(mouse.x - pressedAt.x) + Math.abs(mouse.y - pressedAt.y) > threshold
+            if (dragged && Qt.platform.os !== "android")
                 line.ListView.view.extendSelection(mapToItem(line.ListView.view, mouse.x, mouse.y))
+        }
+        onPressAndHold: {
+            if (Qt.platform.os === "android" && !dragged) {
+                dragged = true
+                line.openLineMenu()
+            }
         }
         onReleased: mouse => {
             const view = line.ListView.view
@@ -838,7 +948,7 @@ Item {
                 backend.openLink(link)
         }
         onDoubleClicked: mouse => {
-            if (line.kind !== "text")
+            if (Qt.platform.os === "android" || line.kind !== "text")
                 return
             const atLine = mapToItem(line, mouse.x, mouse.y)
             bodyText.cursorPosition = line.textPosition(atLine.x, atLine.y)
@@ -851,92 +961,104 @@ Item {
 
     // An item of the line's menu keeping a smiley it has as ours.
     component KeepSmiley: AppMenuItem {
+        property var ownerMenu
         property int slot
-        readonly property var smiley: lineMenu.received[slot]
+        readonly property var smiley: ownerMenu ? ownerMenu.received[slot] : undefined
         visible: smiley !== undefined
         height: visible ? implicitHeight : 0
         text: smiley ? qsTr("Add %1 to your smileys").arg(smiley.text) : ""
         onTriggered: line.ListView.view.addToSmileys(smiley.path, smiley.text)
     }
 
-    // Right-click: answer, react, edit, copy, keep a smiley.
-    AppMenu {
-        id: lineMenu
-        readonly property var quick: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
-        // Ours, text, and recent enough; asked as it opens, since it expires.
-        property bool editable: false
-        // Custom smileys in it, with their picture here, not ours yet.
-        property var received: []
-        onAboutToShow: {
-            editable = backend.canEdit(line.messageId)
-            const smileys = line.smileys || {}
-            received = Object.keys(smileys)
-                .map(text => ({text: text, path: backend.smileys.pathOf(smileys[text]), own: backend.smileys.isOwn(smileys[text])}))
-                .filter(smiley => smiley.path !== "" && !smiley.own)
-        }
+    function openLineMenu() {
+        lineMenuLoader.active = true
+        if (lineMenuLoader.item)
+            lineMenuLoader.item.popup()
+    }
 
-        Item {
-            implicitWidth: emojiRow.implicitWidth + 12
-            implicitHeight: 40
-            Row {
-                id: emojiRow
-                anchors.centerIn: parent
-                spacing: 2
-                Repeater {
-                    model: lineMenu.quick
-                    delegate: ToolButton {
-                        required property string modelData
-                        width: 34
-                        height: 34
-                        text: modelData
-                        font.pixelSize: 18
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: parent.hovered ? line.ui.hover : "transparent"
-                        }
-                        onClicked: {
-                            backend.toggleReaction(line.messageId, modelData)
-                            lineMenu.close()
+    // Right-click / long-press: answer, react, edit, copy, keep a smiley.
+    // Loaded lazily on first open so scrolling never instantiates ~35 menu objects per bubble.
+    Loader {
+        id: lineMenuLoader
+        active: false
+        sourceComponent: AppMenu {
+            id: lineMenu
+            readonly property var quick: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+            // Ours, text, and recent enough; asked as it opens, since it expires.
+            property bool editable: false
+            // Custom smileys in it, with their picture here, not ours yet.
+            property var received: []
+            onAboutToShow: {
+                editable = backend.canEdit(line.messageId)
+                const smileys = line.smileys || {}
+                received = Object.keys(smileys)
+                    .map(text => ({text: text, path: backend.smileys.pathOf(smileys[text]), own: backend.smileys.isOwn(smileys[text])}))
+                    .filter(smiley => smiley.path !== "" && !smiley.own)
+            }
+
+            Item {
+                implicitWidth: emojiRow.implicitWidth + 12
+                implicitHeight: 40
+                Row {
+                    id: emojiRow
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Repeater {
+                        model: lineMenu.quick
+                        delegate: ToolButton {
+                            required property string modelData
+                            width: 34
+                            height: 34
+                            text: modelData
+                            font.pixelSize: 18
+                            background: Rectangle {
+                                radius: Math.min(4, theme.radius)
+                                color: parent.hovered ? line.ui.hover : "transparent"
+                            }
+                            onClicked: {
+                                backend.toggleReaction(line.messageId, modelData)
+                                lineMenu.close()
+                            }
                         }
                     }
-                }
-                // The rest, from the emoji picker.
-                IconButton {
-                    width: 34
-                    height: 34
-                    iconName: "smile-plus"
-                    description: qsTr("More reactions")
-                    onClicked: {
-                        lineMenu.close()
-                        line.ListView.view.pickReaction(bubble, line.messageId)
+                    // The rest, from the emoji picker.
+                    IconButton {
+                        width: 34
+                        height: 34
+                        iconName: "smile-plus"
+                        description: qsTr("More reactions")
+                        onClicked: {
+                            lineMenu.close()
+                            line.ListView.view.pickReaction(bubble, line.messageId)
+                        }
                     }
                 }
             }
+            AppMenuSeparator {}
+            AppMenuItem {
+                text: qsTr("Reply")
+                onTriggered: backend.startReply(line.messageId)
+            }
+            AppMenuItem {
+                text: qsTr("Edit")
+                visible: lineMenu.editable
+                height: visible ? implicitHeight : 0
+                onTriggered: line.ListView.view.editMessage(line.messageId)
+            }
+            AppMenuItem {
+                text: qsTr("Copy text")
+                enabled: line.kind === "text"
+                onTriggered: backend.copyText(line.body)
+            }
+            AppMenuSeparator {
+                visible: lineMenu.received.length > 0
+                height: visible ? implicitHeight : 0
+            }
+            // One per smiley (up to three), fixed items shown as needed: items a
+            // Menu gets afterwards draw but don't take the pointer.
+            KeepSmiley { ownerMenu: lineMenu; slot: 0 }
+            KeepSmiley { ownerMenu: lineMenu; slot: 1 }
+            KeepSmiley { ownerMenu: lineMenu; slot: 2 }
         }
-        AppMenuSeparator {}
-        AppMenuItem {
-            text: qsTr("Reply")
-            onTriggered: backend.startReply(line.messageId)
-        }
-        AppMenuItem {
-            text: qsTr("Edit")
-            visible: lineMenu.editable
-            height: visible ? implicitHeight : 0
-            onTriggered: line.ListView.view.editMessage(line.messageId)
-        }
-        AppMenuItem {
-            text: qsTr("Copy text")
-            enabled: line.kind === "text"
-            onTriggered: backend.copyText(line.body)
-        }
-        AppMenuSeparator {
-            visible: lineMenu.received.length > 0
-            height: visible ? implicitHeight : 0
-        }
-        // One per smiley (up to three), fixed items shown as needed: items a
-        // Menu gets afterwards draw but don't take the pointer.
-        KeepSmiley { slot: 0 }
-        KeepSmiley { slot: 1 }
-        KeepSmiley { slot: 2 }
     }
 }

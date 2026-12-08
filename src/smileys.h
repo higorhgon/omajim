@@ -22,12 +22,22 @@ public:
     static SmileyStore *shared(const QString &directory);
 
     // Ours, in the order added: {shortcut, source} with source a file URL.
+    struct OwnEntry {
+        QString shortcut;
+        QString cid;
+    };
     QVariantList own() const;
+    QList<OwnEntry> ownEntries() const;
     int revision() const { return m_revision; }
 
     // Adds a picture of ours under a shortcut; the error, or empty.
     Q_INVOKABLE QString add(const QString &shortcut, const QString &path);
+    Q_INVOKABLE int importFiles(const QStringList &paths);
+    Q_INVOKABLE void importWhatsAppStickers();
     Q_INVOKABLE void remove(const QString &shortcut);
+    // Called by XMPP PEP sync so remote updates never re-trigger publishing.
+    bool addFromSync(const QString &shortcut, const QString &cid, const QByteArray &data);
+    void removeByCidFromSync(const QString &cid);
 
     // Our shortcuts in a text, to their cid.
     QHash<QString, QString> findOwn(const QString &text) const;
@@ -49,6 +59,8 @@ public:
 signals:
     void ownChanged();
     void arrived();
+    void stickerAdded(const QString &shortcut, const QString &cid);
+    void stickerRemoved(const QString &shortcut, const QString &cid);
 
 private:
     struct Own {
@@ -69,10 +81,15 @@ private:
 // sends them to clients with Bits of Binary and XHTML-IM (the latter QXmpp
 // announces itself).
 class SmileyResponder : public QXmppClientExtension {
+    Q_OBJECT
 public:
     explicit SmileyResponder(SmileyStore *store) : m_store(store) {}
     QStringList discoveryFeatures() const override;
     bool handleStanza(const QDomElement &stanza) override;
+
+signals:
+    void remoteStickerReceived(const QString &shortcut, const QString &cid,
+                               const QString &url, const QByteArray &inlineData);
 
 private:
     SmileyStore *m_store;

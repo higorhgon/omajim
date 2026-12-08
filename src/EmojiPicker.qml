@@ -55,6 +55,8 @@ Popup {
     function openAt(item, pick, sendSmiley) {
         if (opener === item && Date.now() - closedAt < 300)
             return
+        if (Qt.platform.os === "android")
+            Qt.inputMethod.hide()
         onPick = pick
         onSmiley = sendSmiley || null
         opener = item
@@ -92,7 +94,9 @@ Popup {
     padding: 8
     margins: 8
     focus: true
+    modal: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle { color: "transparent" }
     background: Rectangle {
         radius: theme.radius
         color: picker.ui.panel
@@ -104,7 +108,8 @@ Popup {
         section = withSmileys && composerSection !== null ? composerSection
                 : emojis.recent.length > 0 ? -1 : 0
         grid.currentIndex = -1
-        searchField.forceActiveFocus()
+        if (Qt.platform.os !== "android")
+            searchField.forceActiveFocus()
     }
     onClosed: {
         tonePopup.close()
@@ -168,15 +173,34 @@ Popup {
             }
         }
 
-        Label {
+        RowLayout {
             Layout.fillWidth: true
-            text: picker.searching ? (picker.shown.length === 0 ? qsTr("No emoji found") : "")
-                  : picker.showingSmileys ? qsTr("Your smileys")
-                  : picker.section < 0 && picker.shown.length === 0 ? qsTr("Emoji you use show up here")
-                  : picker.sections[picker.section + 1].title
-            visible: text !== ""
-            color: picker.ui.muted
-            font.pixelSize: 12
+            spacing: 6
+            visible: sectionLabel.text !== "" || (picker.showingSmileys && Qt.platform.os === "android")
+
+            Label {
+                id: sectionLabel
+                Layout.fillWidth: true
+                text: picker.searching ? (picker.shown.length === 0 ? qsTr("No emoji found") : "")
+                      : picker.showingSmileys ? qsTr("Your smileys")
+                      : picker.section < 0 && picker.shown.length === 0 ? qsTr("Emoji you use show up here")
+                      : picker.sections[picker.section + 1].title
+                visible: text !== ""
+                color: picker.ui.muted
+                font.pixelSize: 12
+            }
+            AppButton {
+                visible: picker.showingSmileys && Qt.platform.os === "android"
+                implicitHeight: 28
+                leftPadding: 10
+                rightPadding: 10
+                font.pixelSize: 12
+                text: qsTr("Import from WhatsApp")
+                onClicked: {
+                    picker.close()
+                    backend.smileys.importWhatsAppStickers()
+                }
+            }
         }
 
         // Ours, after a tile to add one; a right-click removes one.

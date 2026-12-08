@@ -24,6 +24,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #ifdef Q_OS_ANDROID
+#include <QAccessible>
 #include <QColor>
 #include <QJniObject>
 #include <QKeyEvent>
@@ -49,6 +50,7 @@
 #include "notifier.h"
 #include "qrcode.h"
 #include "secretstore.h"
+#include "systeminsets.h"
 #include "theme.h"
 #include "updater.h"
 #include "translator.h"
@@ -105,6 +107,20 @@ static void adoptAndroidFont() {
         }
     }
     QGuiApplication::setFont(font);
+}
+
+// No Android, qualquer serviço auxiliar (gerenciadores de senha, rotinas da
+// Samsung, etc.) ativa AccessibilityManager.isEnabled() mesmo sem TalkBack,
+// fazendo o Qt disparar milhares de eventos JNI síncronos na UI thread durante
+// scroll e digitação. Só mantemos a bridge ativa com TalkBack (touch exploration).
+static bool androidTouchExplorationEnabled() {
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return false;
+    const QJniObject serviceName = QJniObject::fromString(QStringLiteral("accessibility"));
+    const QJniObject manager = context.callObjectMethod(
+        "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", serviceName.object<jstring>());
+    return manager.isValid() && manager.callMethod<jboolean>("isTouchExplorationEnabled");
 }
 #endif
 
@@ -187,12 +203,20 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
 #elif defined(Q_OS_ANDROID)
     QGuiApplication app(argc, argv);
+    if (!androidTouchExplorationEnabled()) {
+        QAccessible::setActive(false);
+        QAccessible::installUpdateHandler([](QAccessibleEvent *) {});
+        QTimer::singleShot(500, &app, [] {
+            if (!androidTouchExplorationEnabled())
+                QAccessible::setActive(false);
+        });
+    }
 #else
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
     QGuiApplication app(argc, argv);
 #endif
     app.setApplicationName("omajim");
-    app.setApplicationVersion("1.1.12");
+    app.setApplicationVersion("1.1.13");
 
     // Matches the window to omajim.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
@@ -313,6 +337,7 @@ int main(int argc, char *argv[]) {
     Composer composer;
     LinkHints linkHints;
     QrScanner qrScanner;
+    SystemInsets systemInsets;
 
 #ifndef Q_OS_ANDROID
     // Text drawn by FreeType with the desktop's hinting, like every other app:
@@ -344,6 +369,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("composerFormat", &composer);
     engine.rootContext()->setContextProperty("linkHints", &linkHints);
     engine.rootContext()->setContextProperty("qrScanner", &qrScanner);
+    engine.rootContext()->setContextProperty("systemInsets", &systemInsets);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
