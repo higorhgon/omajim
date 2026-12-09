@@ -34,8 +34,7 @@ public final class OmajimQrScanner {
             return;
         }
         String uri = intent.getDataString();
-        if (uri != null && (uri.startsWith("omajim://login?")
-                || (uri.startsWith("https://github.com/higorhgon/omajim/releases/") && uri.contains("#")))) {
+        if (uri != null && uri.startsWith("omajim://login?")) {
             nativeOnResult(uri);
         }
     }

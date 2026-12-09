@@ -14,6 +14,42 @@ Item {
     // "Other details" opens the whole form.
     property bool showDetails: false
     readonly property bool passwordOnly: !accounts.adding && backend.jid !== "" && !showDetails
+    // A login link from the computer (scanned, opened or pasted), waiting
+    // for the code shown beside its QR, without which it can't be read.
+    property string pendingLink: ""
+    property bool openingLink: false
+
+    function takeLink(uri) {
+        if (!backend.isLoginLink(uri)) {
+            backend.signInWithLink(uri, "")
+            return
+        }
+        pendingLink = uri.trim()
+        codeField.text = ""
+        Qt.callLater(() => codeField.forceActiveFocus())
+    }
+    function openLink() {
+        if (codeField.text.trim() === "" || openingLink)
+            return
+        // The key takes a moment to derive: the button says so first.
+        openingLink = true
+        openLinkTimer.start()
+    }
+    Timer {
+        id: openLinkTimer
+        interval: 60
+        onTriggered: {
+            const ok = backend.signInWithLink(view.pendingLink, codeField.text)
+            view.openingLink = false
+            if (ok) {
+                view.pendingLink = ""
+                codeField.text = ""
+            } else {
+                codeField.selectAll()
+                codeField.forceActiveFocus()
+            }
+        }
+    }
 
     function submit() {
         if (!signInButton.enabled)
@@ -30,6 +66,7 @@ Item {
     // The account in use, or nothing for a new one.
     function fill() {
         showDetails = false
+        pendingLink = ""
         jidField.text = backend.jid
         serverField.text = backend.host
         passwordField.text = ""
@@ -59,7 +96,7 @@ Item {
         target: qrScanner
         function onScanned(data) {
             if (view.visible)
-                backend.signInWithLink(data)
+                view.takeLink(data)
         }
     }
 
@@ -91,7 +128,8 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
-                    text: accounts.adding ? qsTr("Add an account")
+                    text: view.pendingLink !== "" ? qsTr("Code from the computer")
+                        : accounts.adding ? qsTr("Add an account")
                         : view.passwordOnly ? qsTr("Enter your password") : qsTr("Sign in")
                     color: view.ui.foreground
                     font.pixelSize: 20
@@ -99,7 +137,8 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: accounts.adding ? qsTr("Sign in to another XMPP account. To switch accounts, click your address at the top of the window.")
+                    text: view.pendingLink !== "" ? qsTr("Type the code shown next to the QR code on the computer.")
+                        : accounts.adding ? qsTr("Sign in to another XMPP account. To switch accounts, click your address at the top of the window.")
                         : view.passwordOnly ? qsTr("To sign in as %1.").arg(backend.jid)
                         : qsTr("Sign in to your XMPP account.")
                     color: view.ui.muted
@@ -108,7 +147,37 @@ Item {
                 }
             }
 
+            AppTextField {
+                id: codeField
+                visible: view.pendingLink !== ""
+                Layout.fillWidth: true
+                placeholderText: "ABCD-EFGH"
+                font.capitalization: Font.AllUppercase
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhPreferUppercase | Qt.ImhNoAutoUppercase
+                onAccepted: view.openLink()
+            }
+            RowLayout {
+                visible: view.pendingLink !== ""
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: qsTr("Cancel")
+                    enabled: !view.openingLink
+                    onClicked: {
+                        view.pendingLink = ""
+                        codeField.text = ""
+                    }
+                }
+                AppButton {
+                    primary: true
+                    text: view.openingLink ? qsTr("Checking…") : qsTr("Sign in")
+                    enabled: codeField.text.trim() !== "" && !view.openingLink
+                    onClicked: view.openLink()
+                }
+            }
+
             ColumnLayout {
+                visible: view.pendingLink === ""
                 Layout.fillWidth: true
                 spacing: 10
                 AppTextField {
@@ -119,10 +188,9 @@ Item {
                     inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
                     onTextChanged: {
                         const uri = text.trim()
-                        if (uri.startsWith("omajim://login?")
-                            || (uri.startsWith("https://github.com/higorhgon/omajim/releases/") && uri.indexOf("#") > 0)) {
+                        if (uri.toLowerCase().startsWith("omajim://login?")) {
                             text = ""
-                            backend.signInWithLink(uri)
+                            view.takeLink(uri)
                         }
                     }
                     onAccepted: passwordField.forceActiveFocus()
@@ -151,6 +219,7 @@ Item {
             }
 
             RowLayout {
+                visible: view.pendingLink === ""
                 Layout.fillWidth: true
                 AppButton {
                     visible: qrScanner.available && !view.passwordOnly

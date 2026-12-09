@@ -30,6 +30,7 @@ HEADERS += \
     src/rosterstore.h \
     src/smileys.h \
     src/systeminsets.h \
+    src/loginlink.h \
     src/textformat.h \
     src/theme.h \
     src/translator.h \
@@ -54,6 +55,7 @@ SOURCES += \
     src/rosterstore.cpp \
     src/smileys.cpp \
     src/systeminsets.cpp \
+    src/loginlink.cpp \
     src/textformat.cpp \
     src/theme.cpp \
     src/translator.cpp \
@@ -118,8 +120,8 @@ HEADERS += src/androidfilepicker.h src/androidtray.h
 SOURCES += src/androidfilepicker.cpp src/idlemonitor_android.cpp src/instance_android.cpp src/notifier_android.cpp src/secretstore_android.cpp
 ANDROID_PACKAGE_SOURCE_DIR = $$PWD/packaging/android
 ANDROID_PACKAGE_NAME = io.github.higorhgon.omajim
-ANDROID_VERSION_NAME = 1.1.17
-ANDROID_VERSION_CODE = 10117
+ANDROID_VERSION_NAME = 1.1.18
+ANDROID_VERSION_CODE = 10118
 ANDROID_MIN_SDK_VERSION = 28
 ANDROID_TARGET_SDK_VERSION = 35
 ANDROID_OPENSSL_ROOT = $$(ANDROID_OPENSSL_ROOT)

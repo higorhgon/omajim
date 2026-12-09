@@ -212,11 +212,15 @@ public:
     SmileyStore *smileys() { return m_smileys; }
 
     Q_INVOKABLE void signIn(const QString &jid, const QString &password, const QString &host, bool remember);
-    // Encodes the signed-in account as an omajim://login?… URI (for QR code transfer to mobile).
-    Q_INVOKABLE QString loginLink() const;
+    // The signed-in account for the phone, as {link, code}: an
+    // omajim://login?… link sealed with the code (see LoginLink), empty
+    // when there's no password or the account doesn't fit in a QR code.
+    Q_INVOKABLE QVariantMap mobileLogin() const;
     Q_INVOKABLE bool verifyPassword(const QString &password) const;
-    // Parses an omajim://login?… URI (from a scanned QR code or pasted link) and signs in.
-    Q_INVOKABLE bool signInWithLink(const QString &uri);
+    Q_INVOKABLE bool isLoginLink(const QString &uri) const;
+    // Opens an omajim://login?… link (scanned or pasted) with the code the
+    // computer showed, and signs in.
+    Q_INVOKABLE bool signInWithLink(const QString &uri, const QString &code);
     Q_INVOKABLE void signOut();
     // Brings the server's archive back to some days ago (-1: all of it),
     // as Gajim's "Synchronize Chat History"; whether that's already here.

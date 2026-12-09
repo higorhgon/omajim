@@ -53,6 +53,9 @@
 #include "contactmodel.h"
 #include <QTimeZone>
 #include "emojicatalog.h"
+#include "loginlink.h"
+
+#include <QRegularExpression>
 #include "filepicker.h"
 #include "files.h"
 #include "firewall.h"
@@ -1136,6 +1139,44 @@ private slots:
         QVERIFY(TextFormat::isOpenableLink("xmpp:bob@example.org"));
         QVERIFY(!TextFormat::isOpenableLink("file:///etc/passwd"));
         QVERIFY(!TextFormat::isOpenableLink("javascript:alert(1)"));
+    }
+
+    void loginLinksOpenOnlyWithTheirCode() {
+        const QString code = LoginLink::newCode();
+        QVERIFY(QRegularExpression("^[2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4}$").match(code).hasMatch());
+        QVERIFY(LoginLink::newCode() != code);
+
+        const LoginLink::Account account{"ana@example.org", "s3nh@ çã&x=1#", "xmpp.example.org:5222"};
+        const QString link = LoginLink::seal(account, code);
+        QVERIFY(link.startsWith("omajim://login?d="));
+        QVERIFY(LoginLink::isLink(link));
+        // Nothing of the account in the open, and a new salt every time.
+        QVERIFY(!link.contains("ana") && !link.contains("example") && !link.contains("s3nh"));
+        QVERIFY(LoginLink::seal(account, code) != link);
+
+        // The code as typed on a phone: lower case, no dash, spaces.
+        const auto opened = LoginLink::open(link, " " + code.toLower().remove('-') + " ");
+        QVERIFY(opened);
+        QCOMPARE(opened->jid, account.jid);
+        QCOMPARE(opened->password, account.password);
+        QCOMPARE(opened->host, account.host);
+
+        QString error;
+        QVERIFY(!LoginLink::open(link, "2222-2222", &error));
+        QVERIFY(error.startsWith("Wrong code"));
+        // A changed byte anywhere fails the check, not just garbles the text.
+        QString tampered = link;
+        const qsizetype at = tampered.size() - 30;
+        tampered[at] = tampered[at] == 'A' ? 'B' : 'A';
+        QVERIFY(!LoginLink::open(tampered, code));
+
+        // The old links, password in the open, are refused.
+        QVERIFY(!LoginLink::open("omajim://login?jid=a@b&password=x", code, &error));
+        QVERIFY(error.contains("older Omajim"));
+        QVERIFY(!LoginLink::isLink("https://github.com/higorhgon/omajim/releases/latest/download/x.apk#jid=a@b&password=x"));
+
+        // An account too long for a QR code gives no link.
+        QVERIFY(LoginLink::seal({"ana@example.org", QString(200, 'x'), {}}, code).isEmpty());
     }
 
     void messagesFindTheLinkUnderThePointer() {

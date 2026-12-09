@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "loginlink.h"
 
 #include <QCollator>
 #include <QDnsLookup>
@@ -928,50 +929,34 @@ static QXmppPresence presenceFor(const QString &status) {
     return presence;
 }
 
-QString Backend::loginLink() const {
+QVariantMap Backend::mobileLogin() const {
     if (!m_signedIn || m_jid.isEmpty() || m_password.isEmpty())
         return {};
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("jid"), m_jid);
-    query.addQueryItem(QStringLiteral("password"), m_password);
-    const QString customHost = host();
-    if (!customHost.isEmpty())
-        query.addQueryItem(QStringLiteral("host"), customHost);
-    // Uses the direct Android APK release URL with credentials in the #fragment:
-    // browsers never send #fragments over HTTP, so scanning without Omajim
-    // installed starts downloading the APK directly.
-    QUrl url(QStringLiteral("https://github.com/higorhgon/omajim/releases/latest/download/omajim-android-arm64.apk"));
-    url.setFragment(query.toString(QUrl::FullyEncoded), QUrl::StrictMode);
-    return url.toString(QUrl::FullyEncoded);
+    // Sealed with a code shown beside the QR, never in it: whoever sees or
+    // scans the QR without the code gets nothing readable.
+    const QString code = LoginLink::newCode();
+    const QString link = LoginLink::seal({m_jid, m_password, host()}, code);
+    if (link.isEmpty())
+        return {};
+    return {{QStringLiteral("link"), link}, {QStringLiteral("code"), code}};
 }
 
 bool Backend::verifyPassword(const QString &password) const {
     return m_signedIn && !m_password.isEmpty() && password == m_password;
 }
 
-bool Backend::signInWithLink(const QString &uri) {
-    const QUrl url(uri.trimmed());
-    const bool isOmajimScheme = url.scheme().compare(QLatin1String("omajim"), Qt::CaseInsensitive) == 0
-                             && url.host().compare(QLatin1String("login"), Qt::CaseInsensitive) == 0;
-    const bool isReleasesUrl = url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0
-                            && url.host().compare(QLatin1String("github.com"), Qt::CaseInsensitive) == 0
-                            && url.path().startsWith(QLatin1String("/higorhgon/omajim/releases"), Qt::CaseInsensitive)
-                            && !url.fragment().isEmpty();
-    if (!isOmajimScheme && !isReleasesUrl) {
-        setError(tr("That QR code isn't an Omajim account link."));
+bool Backend::isLoginLink(const QString &uri) const {
+    return LoginLink::isLink(uri);
+}
+
+bool Backend::signInWithLink(const QString &uri, const QString &code) {
+    QString error;
+    const auto account = LoginLink::open(uri, code, &error);
+    if (!account) {
+        setError(error);
         return false;
     }
-    const QUrlQuery query = isReleasesUrl
-        ? QUrlQuery(url.fragment(QUrl::FullyEncoded))
-        : QUrlQuery(url);
-    const QString jid = query.queryItemValue(QStringLiteral("jid"), QUrl::FullyDecoded).trimmed();
-    const QString password = query.queryItemValue(QStringLiteral("password"), QUrl::FullyDecoded);
-    const QString customHost = query.queryItemValue(QStringLiteral("host"), QUrl::FullyDecoded).trimmed();
-    if (jid.isEmpty() || password.isEmpty()) {
-        setError(tr("The Omajim link is missing the account or password."));
-        return false;
-    }
-    signIn(jid, password, customHost, true);
+    signIn(account->jid, account->password, account->host, true);
     return true;
 }
 

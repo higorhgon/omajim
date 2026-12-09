@@ -606,6 +606,12 @@ ApplicationWindow {
                         onTriggered: mobileQrDialog.open()
                     }
                     AppMenuItem {
+                        visible: Qt.platform.os !== "android"
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Download for Android (QR code)…")
+                        onTriggered: downloadQrDialog.open()
+                    }
+                    AppMenuItem {
                         visible: win.showShortcuts
                         height: visible ? implicitHeight : 0
                         text: qsTr("Keyboard shortcuts")
@@ -972,12 +978,14 @@ ApplicationWindow {
             id: mobileQrDialog
             title: qsTr("Connect mobile")
             subtitle: unlocked
-                ? qsTr("Scan this QR code in Omajim on your phone to sign in as %1.").arg(backend.jid)
+                ? qsTr("In Omajim on your phone, tap \"Scan QR\" and type the code below to sign in as %1.").arg(backend.jid)
                 : qsTr("Enter the password for %1 to show the QR code.").arg(backend.jid)
             showCancel: false
             acceptText: qsTr("Close")
             acceptOnEnter: false
             property string link: ""
+            // Shown beside the QR and never in it: the link is sealed with it.
+            property string code: ""
             property bool copied: false
             property bool unlocked: false
             property string authError: ""
@@ -986,7 +994,9 @@ ApplicationWindow {
                     unlocked = true
                     authError = ""
                     qrPasswordField.text = ""
-                    link = backend.loginLink()
+                    const login = backend.mobileLogin()
+                    link = login.link || ""
+                    code = login.code || ""
                 } else {
                     authError = qsTr("Incorrect password.")
                     qrPasswordField.selectAll()
@@ -996,6 +1006,7 @@ ApplicationWindow {
             onAboutToShow: {
                 unlocked = false
                 link = ""
+                code = ""
                 copied = false
                 authError = ""
                 qrPasswordField.text = ""
@@ -1003,6 +1014,7 @@ ApplicationWindow {
             }
             onClosed: {
                 link = ""
+                code = ""
                 unlocked = false
                 authError = ""
                 qrPasswordField.text = ""
@@ -1059,14 +1071,32 @@ ApplicationWindow {
             Label {
                 visible: mobileQrDialog.unlocked && mobileQrDialog.link === ""
                 Layout.fillWidth: true
-                text: qsTr("Sign in with a password first to generate a mobile link.")
+                text: qsTr("Sign in with a password first to generate a mobile link. A very long address, password or server may not fit in a QR code.")
                 color: win.ui.muted
                 wrapMode: Text.Wrap
             }
             Label {
                 visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
                 Layout.fillWidth: true
-                text: qsTr("Keep this QR code private — it contains your account password.")
+                text: qsTr("Code to type on the phone:")
+                color: win.ui.muted
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Label {
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
+                Layout.alignment: Qt.AlignHCenter
+                text: mobileQrDialog.code
+                color: win.ui.foreground
+                font.family: "monospace"
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
+                font.letterSpacing: 2
+            }
+            Label {
+                visible: mobileQrDialog.unlocked && mobileQrDialog.link !== ""
+                Layout.fillWidth: true
+                text: qsTr("This QR code and code are for your own phone only: together they sign in to your account. To give someone the app, use \"Download for Android\" instead.")
                 color: win.ui.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -1079,6 +1109,34 @@ ApplicationWindow {
                 onClicked: {
                     backend.copyText(mobileQrDialog.link)
                     mobileQrDialog.copied = true
+                }
+            }
+        }
+
+        // Only the APK's address, with nothing of the account: the one to
+        // show someone who wants the app.
+        AppDialog {
+            id: downloadQrDialog
+            title: qsTr("Download for Android")
+            subtitle: qsTr("Scan with the phone's camera to download Omajim for Android.")
+            showCancel: false
+            acceptText: qsTr("Close")
+            acceptOnEnter: false
+            readonly property string link: "https://github.com/higorhgon/omajim/releases/latest/download/omajim-android-arm64.apk"
+
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: 244
+                implicitHeight: 244
+                radius: Math.max(8, theme.radius)
+                color: "white"
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 220
+                    height: 220
+                    smooth: false
+                    source: "image://qr/" + encodeURIComponent(downloadQrDialog.link)
                 }
             }
         }

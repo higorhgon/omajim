@@ -26,6 +26,7 @@ HEADERS += \
     ../src/rosterstore.h \
     ../src/secretstore.h \
     ../src/smileys.h \
+    ../src/loginlink.h \
     ../src/textformat.h \
     ../src/theme.h \
     ../src/translator.h \
@@ -50,6 +51,7 @@ SOURCES += \
     ../src/richtext.cpp \
     ../src/rosterstore.cpp \
     ../src/smileys.cpp \
+    ../src/loginlink.cpp \
     ../src/textformat.cpp \
     ../src/theme.cpp \
     ../src/translator.cpp \
