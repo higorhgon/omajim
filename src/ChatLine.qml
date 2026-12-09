@@ -43,6 +43,10 @@ Item {
 
     readonly property var ui: theme.colors
 
+    // The link under the pointer when the line's menu was opened, so the
+    // menu can offer to copy it.
+    property string pressLink: ""
+
     width: ListView.view.width
     height: bubble.height
 
@@ -187,7 +191,8 @@ Item {
                         messageId: line.messageId,
                         body: line.body,
                         kind: line.kind,
-                        editable: backend.canEdit(line.messageId)
+                        editable: backend.canEdit(line.messageId),
+                        link: line.linkUnder(eventPoint.position.x, eventPoint.position.y)
                     })
                     return
                 }
@@ -206,7 +211,10 @@ Item {
                         messageId: line.messageId,
                         body: line.body,
                         kind: line.kind,
-                        editable: backend.canEdit(line.messageId)
+                        editable: backend.canEdit(line.messageId),
+                        // The handler keeps the pressed point, and the
+                        // long press fires while the finger is still down.
+                        link: line.linkUnder(androidBubbleTap.point.position.x, androidBubbleTap.point.position.y)
                     })
                 }
             }
@@ -716,6 +724,17 @@ Item {
         return bodyText.positionAt(point.x, point.y)
     }
 
+    // The link under a point of the bubble, "" when the point is not over
+    // the message's text or the text has no link there.
+    function linkUnder(x, y) {
+        if (line.kind !== "text" || line.sticker !== "")
+            return ""
+        const point = bubble.mapToItem(bodyText, x, y)
+        if (point.x < 0 || point.x > bodyText.width || point.y < 0 || point.y > bodyText.height)
+            return ""
+        return bodyText.linkAt(point.x, point.y)
+    }
+
     // Where a search term is in the text, ignoring case and accents, as
     // {start, end}; null when it isn't (or the line isn't text).
     function findText(term) {
@@ -858,6 +877,7 @@ Item {
 
         onPressed: mouse => {
             if (mouse.button === Qt.RightButton) {
+                line.pressLink = line.linkUnder(mouse.x, mouse.y)
                 line.openLineMenu()
                 mouse.accepted = true
                 return
@@ -1049,6 +1069,12 @@ Item {
                 text: qsTr("Copy text")
                 enabled: line.kind === "text"
                 onTriggered: backend.copyText(line.body)
+            }
+            AppMenuItem {
+                text: qsTr("Copy URL")
+                visible: line.pressLink !== ""
+                height: visible ? implicitHeight : 0
+                onTriggered: backend.copyText(line.pressLink)
             }
             AppMenuSeparator {
                 visible: lineMenu.received.length > 0

@@ -505,6 +505,19 @@ Rectangle {
                             }
                         }
                     }
+                    IconButton {
+                        visible: pane.selectedCount <= 1 && pane.pickedLine !== null && (pane.pickedLine.link || "") !== ""
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        iconName: "link"
+                        description: qsTr("Copy URL")
+                        onClicked: {
+                            const m = pane.pickedLine
+                            pane.clearPickedLine()
+                            if (m)
+                                backend.copyText(m.link)
+                        }
+                    }
                 }
             }
 

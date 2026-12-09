@@ -1138,6 +1138,32 @@ private slots:
         QVERIFY(!TextFormat::isOpenableLink("javascript:alert(1)"));
     }
 
+    void messagesFindTheLinkUnderThePointer() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nTextEdit { textFormat: TextEdit.RichText }", QUrl());
+        std::unique_ptr<QObject> edit(component.create());
+        QVERIFY2(edit, qPrintable(component.errorString()));
+        edit->setProperty("width", 400);
+        edit->setProperty("height", 60);
+        edit->setProperty("text", TextFormat::toHtml("see https://example.org/a?b=1&c=2 now", "#123456"));
+        // The link under a point of the message is what the line's menu
+        // copies, decoded as it was written; away from the text there is
+        // none, which keeps the menu's offer off the rest of the bubble.
+        auto linkAt = [&edit](qreal x, qreal y) {
+            QString link;
+            QMetaObject::invokeMethod(edit.get(), "linkAt", Q_RETURN_ARG(QString, link),
+                                      Q_ARG(qreal, x), Q_ARG(qreal, y));
+            return link;
+        };
+        QString found;
+        for (qreal y = 0; y <= 60 && found.isEmpty(); y += 2)
+            for (qreal x = 0; x <= 400 && found.isEmpty(); x += 2)
+                found = linkAt(x, y);
+        QCOMPARE(found, QString("https://example.org/a?b=1&c=2"));
+        QVERIFY(linkAt(10, 50).isEmpty());
+    }
+
     void messagesShowTheirStyling() {
         auto html = [](const QString &text) { return TextFormat::toHtml(text, "#1", "#2"); };
         QCOMPARE(html("*bold* _italic_ ~gone~ `a*b*c`"), QString("<b>bold</b> <i>italic</i> <s>gone</s> <code>a*b*c</code>"));

@@ -56,7 +56,9 @@ janela: seus contatos à esquerda e a conversa à direita.
   `~riscado~`, `` `código` ``, blocos entre ```` ``` ```` e citações com `>`.
 - Respostas (XEP-0461) e reações (XEP-0444): a mensagem respondida aparece
   citada (um clique leva até ela) e as reações aparecem embaixo. Clique
-  direito numa mensagem para responder, reagir ou copiar o texto.
+  direito numa mensagem para responder, reagir ou copiar o texto; em cima
+  de um link, o menu também oferece copiar a URL (no celular, segure o
+  link e use o botão de URL na barra).
 - Links `xmpp:` abrem no próprio Omajim, numa mensagem ou vindos do
   navegador (o Omajim se registra para eles): o de uma pessoa abre a
   conversa; o de uma sala (`?join`, com a senha quando o link traz
