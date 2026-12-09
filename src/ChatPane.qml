@@ -50,6 +50,9 @@ Rectangle {
     // Mensagem selecionada no mobile via toque longo (barra contextual estilo WhatsApp).
     // Suporta multi-seleção usando backend.messages.toggleSelected().
     property var pickedLine: null
+    // What each picked message was when picked, by id: with one left after
+    // the others are put back, the bar acts on that one, not the last tapped.
+    property var pickedInfos: ({})
     readonly property bool mobileSelecting: Qt.platform.os === "android"
                                             && (pickedLine !== null || backend.messages.selectedCount > 0)
     readonly property int selectedCount: backend.messages.selectedCount
@@ -57,6 +60,7 @@ Rectangle {
         if (pickedLine === null && backend.messages.selectedCount === 0)
             return false
         pickedLine = null
+        pickedInfos = {}
         backend.messages.clearSelection()
         return true
     }
@@ -72,11 +76,22 @@ Rectangle {
     }
     function toggleMobilePick(info) {
         backend.messages.toggleSelected(info.messageId)
+        const infos = Object.assign({}, pickedInfos)
+        if (infos[info.messageId] !== undefined)
+            delete infos[info.messageId]
+        else
+            infos[info.messageId] = info
         if (backend.messages.selectedCount === 0) {
+            pickedInfos = {}
             pickedLine = null
-        } else if (backend.messages.selectedCount === 1) {
-            pickedLine = info
+            return
         }
+        pickedInfos = infos
+        const left = Object.values(infos)
+        // One left: that one. More: any, as the bar only offers what works
+        // on several then.
+        pickedLine = backend.messages.selectedCount === 1 && left.length === 1 ? left[0]
+                   : left.length > 0 ? left[left.length - 1] : info
     }
 
     function openSearch() {
