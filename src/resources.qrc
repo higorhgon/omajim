@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="AboutDialog.qml">AboutDialog.qml</file>
         <file alias="AccountsDialog.qml">AccountsDialog.qml</file>
         <file alias="AppButton.qml">AppButton.qml</file>
         <file alias="AppCheckBox.qml">AppCheckBox.qml</file>

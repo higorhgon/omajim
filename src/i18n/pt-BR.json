@@ -525,5 +525,18 @@
   "This link is from an older Omajim. Update Omajim on the computer and show the QR code again.": "Este link é de um Omajim antigo. Atualize o Omajim no computador e mostre o QR code de novo.",
   "Wrong code. Type the code shown next to the QR code on the computer.": "Código errado. Digite o código mostrado ao lado do QR code no computador.",
   "The Omajim link is missing the account or password.": "O link do Omajim está sem a conta ou a senha.",
-  "Scan QR": "Escanear QR"
+  "Scan QR": "Escanear QR",
+  "Developed by": "Desenvolvido por",
+  "Based on": "Baseado em",
+  "License": "Licença",
+  "Source code": "Código-fonte",
+  "Credits": "Créditos",
+  "Hype, Omacut and Monologue": "Hype, Omacut e Monologue",
+  "look, theme and translations, by David Heinemeier Hansson": "visual, tema e traduções, de David Heinemeier Hansson",
+  "interface and toolkit": "interface e base do app",
+  "icons": "ícones",
+  "QR code reader on Android": "leitor de QR code no Android",
+  "text smileys": "smileys de texto",
+  "emoji names": "nomes dos emoji",
+  "XMPP protocol": "protocolo XMPP"
 }
