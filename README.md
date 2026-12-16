@@ -243,6 +243,9 @@ As [releases](https://github.com/higorhgon/omajim/releases) trazem:
   (`sudo apt install libsecret-tools`).
 - `omajim-<versão>-windows-x64-setup.exe`: o instalador do Windows; ou o
   `.zip`, que roda sem instalar. A senha fica no Gerenciador de Credenciais.
+  Pede o Windows 10 versão 1809 ou mais novo (ou o Windows 11), o mínimo do
+  Qt 6: em versões anteriores, como o LTSB 2016 (1607), o Omajim não abre e
+  o instalador recusa a instalação.
 - `omajim-<versão>-macos-x64.dmg`: imagem para Macs Intel com macOS 13
   ou posterior, com Qt e QXmpp incluídos. Abra a imagem e arraste o Omajim
   para Aplicativos. O pacote tem assinatura ad hoc e pode exigir confirmação

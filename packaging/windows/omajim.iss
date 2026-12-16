@@ -25,6 +25,11 @@ PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 DisableDirPage=no
 ArchitecturesAllowed=x64compatible
+; O Qt 6 pede o Windows 10 1809 ou mais novo: abaixo disso o Qt6Core.dll e o
+; plugin qwindows.dll importam funções que o Windows não tem (como
+; SetThreadDescription, só no kernel32 do 1703 em diante) e o Omajim nem abre.
+; Melhor recusar já no instalador, com uma mensagem clara.
+MinVersion=10.0.17763
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
@@ -41,6 +46,10 @@ CloseApplications=yes
 ; O assistente abre no idioma do Windows quando houver tradução.
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+brazilianportuguese.WindowsVersionNotSupported=O Omajim precisa do Windows 10 versão 1809 ou mais novo. Atualize o Windows e rode o instalador de novo.
+english.WindowsVersionNotSupported=Omajim needs Windows 10 version 1809 or later. Update Windows and run the installer again.
 
 [CustomMessages]
 brazilianportuguese.ShortcutsGroup=Atalhos:
