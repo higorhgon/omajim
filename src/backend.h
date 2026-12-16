@@ -76,6 +76,10 @@ class Backend : public QObject {
     Q_PROPERTY(int historySyncCount READ historySyncCount NOTIFY historySyncChanged)
     Q_PROPERTY(QString connectionState READ connectionState NOTIFY connectionStateChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    // What contacts read beside our status; empty for none.
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
+    // Custom statuses kept to pick again: {status, message} each, oldest first.
+    Q_PROPERTY(QVariantList customStatuses READ customStatuses NOTIFY customStatusesChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorTextChanged)
     Q_PROPERTY(QString certificateFingerprint READ certificateFingerprint NOTIFY certificateChanged)
     Q_PROPERTY(QStringList subscriptionRequests READ subscriptionRequests NOTIFY subscriptionRequestsChanged)
@@ -175,6 +179,8 @@ public:
     void setGajimSources(const QStringList &settings, const QStringList &histories);
     QString connectionState() const;
     QString status() const { return m_status; }
+    QString statusMessage() const { return m_statusMessage; }
+    QVariantList customStatuses() const;
     QString errorText() const { return m_errorText; }
     QString certificateFingerprint() const;
     QStringList subscriptionRequests() const { return m_requests; }
@@ -226,7 +232,10 @@ public:
     // as Gajim's "Synchronize Chat History"; whether that's already here.
     Q_INVOKABLE void syncHistory(int days);
     Q_INVOKABLE bool historyReaches(int days) const;
-    Q_INVOKABLE void setStatus(const QString &status);
+    // A status, with a message for a custom one; a plain status has none.
+    // A new custom one is kept in customStatuses.
+    Q_INVOKABLE void setStatus(const QString &status, const QString &message = {});
+    Q_INVOKABLE void removeCustomStatus(const QString &status, const QString &message);
     // How long the user has been away from the computer: 0 back, 1 a while
     // (away), 2 long (not available). Fed by the IdleMonitor.
     void setIdleLevel(int level);
@@ -378,6 +387,7 @@ signals:
     void signedInChanged();
     void connectionStateChanged();
     void statusChanged();
+    void customStatusesChanged();
     void errorTextChanged();
     void certificateChanged();
     void subscriptionRequestsChanged();
@@ -435,7 +445,7 @@ private:
 
     void connectToServer();
     // Changes the status; remember false leaves the saved one as it was.
-    void applyStatus(const QString &status, bool remember);
+    void applyStatus(const QString &status, const QString &message, bool remember);
     // An empty server follows the domain's SRV records.
     void connectTo(const QString &server, int port);
     void openHistory();
@@ -621,6 +631,7 @@ private:
     qint64 m_replyId = 0;
     // The status before automatic away, to come back to; empty when not away.
     QString m_statusBeforeIdle;
+    QString m_messageBeforeIdle;
     bool m_syncing = false;
     int m_archivedUnread = 0;
     bool m_reloadCurrentChat = false;
@@ -656,6 +667,7 @@ private:
     QString m_jid;
     QString m_password;
     QString m_status = QStringLiteral("online");
+    QString m_statusMessage;
     QString m_errorText;
     QSslCertificate m_pendingCertificate;
     QStringList m_requests;

@@ -76,8 +76,18 @@ const QDBusArgument &operator>>(const QDBusArgument &argument, DBusMenuEvent &ev
     return argument;
 }
 
-// Menu ids. The statuses follow the order of the window's status menu.
-enum : int { RootId = 0, ToggleWindowId = 1, StatusId = 2, SeparatorId = 3, QuitId = 4, FirstStatusId = 10 };
+// Menu ids. The statuses follow the order of the window's status menu, the
+// custom ones after them.
+enum : int {
+    RootId = 0,
+    ToggleWindowId = 1,
+    StatusId = 2,
+    SeparatorId = 3,
+    QuitId = 4,
+    CustomSeparatorId = 5,
+    FirstStatusId = 10,
+    FirstCustomId = 100
+};
 static const QStringList Statuses{"online", "chat", "away", "xa", "dnd", "offline"};
 
 TrayMenu::TrayMenu(Backend *backend, QObject *parent) : QObject(parent), m_backend(backend) {
@@ -115,8 +125,23 @@ DBusMenuLayoutItem TrayMenu::build() const {
     for (int i = 0; i < Statuses.size(); ++i) {
         DBusMenuLayoutItem item = entry(FirstStatusId + i, statusLabel(Statuses.at(i)));
         item.properties.insert("toggle-type", "radio");
-        item.properties.insert("toggle-state", m_backend->status() == Statuses.at(i) ? 1 : 0);
+        item.properties.insert("toggle-state",
+                               m_backend->status() == Statuses.at(i) && m_backend->statusMessage().isEmpty() ? 1 : 0);
         // Picking a status needs an account to go online with.
+        item.properties.insert("enabled", m_backend->signedIn());
+        status.children << item;
+    }
+    // Picked by its message, its status after it.
+    const QVariantList customs = m_backend->customStatuses();
+    if (!customs.isEmpty())
+        status.children << DBusMenuLayoutItem{CustomSeparatorId, {{"type", "separator"}, {"visible", true}}, {}};
+    for (int i = 0; i < customs.size(); ++i) {
+        const QVariantMap custom = customs.at(i).toMap();
+        const QString kind = custom.value("status").toString(), message = custom.value("message").toString();
+        DBusMenuLayoutItem item = entry(FirstCustomId + i, QStringLiteral("%1 — %2").arg(message, statusLabel(kind)));
+        item.properties.insert("toggle-type", "radio");
+        item.properties.insert("toggle-state",
+                               m_backend->status() == kind && m_backend->statusMessage() == message ? 1 : 0);
         item.properties.insert("enabled", m_backend->signedIn());
         status.children << item;
     }
@@ -204,7 +229,13 @@ bool TrayMenu::trigger(int id) {
     } else if (id == QuitId) {
         emit quitRequested();
     } else if (id >= FirstStatusId && id < FirstStatusId + Statuses.size()) {
-        emit statusRequested(Statuses.at(id - FirstStatusId));
+        emit statusRequested(Statuses.at(id - FirstStatusId), QString());
+    } else if (id >= FirstCustomId) {
+        const QVariantList customs = m_backend->customStatuses();
+        if (id - FirstCustomId >= customs.size())
+            return false;
+        const QVariantMap custom = customs.at(id - FirstCustomId).toMap();
+        emit statusRequested(custom.value("status").toString(), custom.value("message").toString());
     } else {
         return false;
     }
@@ -505,6 +536,7 @@ void Tray::setBackend(Backend *backend) {
                << connect(backend, &Backend::errorTextChanged, this, &Tray::refresh)
                << connect(backend->contacts(), &ContactModel::totalUnreadChanged, this, &Tray::refresh)
                << connect(backend, &Backend::statusChanged, this, both)
+               << connect(backend, &Backend::customStatusesChanged, &m_menu, &TrayMenu::refresh)
                << connect(backend, &Backend::signedInChanged, this, both);
     refresh();
 }

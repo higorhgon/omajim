@@ -1,3 +1,4 @@
+import QtQml
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -69,6 +70,10 @@ Rectangle {
     function editNickname() {
         nicknameField.text = backend.ownNickname
         nicknameDialog.open()
+    }
+
+    function editStatus() {
+        statusDialog.open()
     }
 
     function focusSearch() {
@@ -168,9 +173,11 @@ Rectangle {
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
+                // A custom status shows its message.
                 Label {
                     Layout.fillWidth: true
-                    text: win.presenceLabel(win.ownPresence)
+                    text: win.ownPresence === backend.status && backend.statusMessage !== ""
+                          ? backend.statusMessage : win.presenceLabel(win.ownPresence)
                     color: pane.ui.muted
                     font.pixelSize: 12
                     elide: Text.ElideRight
@@ -198,6 +205,15 @@ Rectangle {
         AppMenu {
             id: avatarMenu
             hasChecks: true
+            // The menu sorts its items again as the statuses' Repeater fills
+            // it, so the custom ones come in only once it's whole.
+            Component.onCompleted: customStatuses.active = true
+            function customIndex() {
+                for (let i = 0; i < count; ++i)
+                    if (itemAt(i) === customStatusItem)
+                        return i
+                return count
+            }
             Repeater {
                 model: ["online", "chat", "away", "xa", "dnd", "offline"]
                 delegate: AppMenuItem {
@@ -205,9 +221,33 @@ Rectangle {
                     text: win.presenceLabel(modelData)
                     presence: modelData
                     checkable: true
-                    checked: backend.status === modelData
+                    checked: backend.status === modelData && backend.statusMessage === ""
                     onTriggered: accounts.setStatus(modelData)
                 }
+            }
+            AppMenuSeparator {}
+            // The custom statuses kept, after the line, above "Custom status…".
+            Instantiator {
+                id: customStatuses
+                active: false
+                model: backend.customStatuses
+                delegate: AppMenuItem {
+                    required property var modelData
+                    readonly property string message: modelData.message
+                    text: message.length > 40 ? message.slice(0, 39) + "…" : message
+                    presence: modelData.status
+                    checkable: true
+                    checked: backend.status === modelData.status && backend.statusMessage === message
+                    onTriggered: accounts.setStatus(modelData.status, message)
+                }
+                onObjectAdded: (index, object) => avatarMenu.insertItem(avatarMenu.customIndex(), object)
+                onObjectRemoved: (index, object) => avatarMenu.removeItem(object)
+            }
+            AppMenuItem {
+                id: customStatusItem
+                text: qsTr("Custom status…")
+                enabled: backend.signedIn
+                onTriggered: pane.editStatus()
             }
             AppMenuSeparator {}
             AppMenuItem {
@@ -961,6 +1001,10 @@ Rectangle {
             destructive: true
             onTriggered: backend.leaveRoom(contactMenu.targetJid)
         }
+    }
+
+    StatusDialog {
+        id: statusDialog
     }
 
     AppDialog {

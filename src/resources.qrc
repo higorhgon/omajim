@@ -35,6 +35,7 @@
         <file alias="HintLayer.qml">HintLayer.qml</file>
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
         <file alias="SignInView.qml">SignInView.qml</file>
+        <file alias="StatusDialog.qml">StatusDialog.qml</file>
         <file alias="TextContextMenu.qml">TextContextMenu.qml</file>
         <file alias="EmojiPicker.qml">EmojiPicker.qml</file>
         <file alias="emoji.tsv">emoji.tsv</file>

@@ -49,8 +49,8 @@ public:
     Q_INVOKABLE void configure(const QString &jid, const QString &host, bool savePassword);
     Q_INVOKABLE void addAccount();
     Q_INVOKABLE void cancelAdding();
-    // Our status, on every account that's on.
-    Q_INVOKABLE void setStatus(const QString &status);
+    // Our status, with a message for a custom one, on every account that's on.
+    Q_INVOKABLE void setStatus(const QString &status, const QString &message = {});
     void setIdleLevel(int level);
 
 signals:

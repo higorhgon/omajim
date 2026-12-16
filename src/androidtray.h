@@ -30,7 +30,7 @@ signals:
     void iconColorChanged();
     void toggleWindowRequested();
     void quitRequested();
-    void statusRequested(const QString &status);
+    void statusRequested(const QString &status, const QString &message);
 
 private:
     QString m_iconColor = QStringLiteral("auto");

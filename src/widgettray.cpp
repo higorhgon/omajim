@@ -26,12 +26,12 @@ WidgetTray::WidgetTray(Backend *backend, QObject *parent) : QObject(parent) {
     m_toggle = m_menu.addAction(QString());
     connect(m_toggle, &QAction::triggered, this, &WidgetTray::toggleWindowRequested);
     m_menu.addMenu(&m_statusMenu);
-    auto *group = new QActionGroup(this);
+    m_statusGroup = new QActionGroup(this);
     for (const QString &value : Statuses) {
         QAction *action = m_statusMenu.addAction(QString());
         action->setCheckable(true);
-        group->addAction(action);
-        connect(action, &QAction::triggered, this, [this, value] { emit statusRequested(value); });
+        m_statusGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, value] { emit statusRequested(value, QString()); });
         m_statusActions << action;
     }
     m_menu.addSeparator();
@@ -149,6 +149,7 @@ void WidgetTray::setBackend(Backend *backend) {
                << connect(backend, &Backend::errorTextChanged, this, &WidgetTray::refresh)
                << connect(backend->contacts(), &ContactModel::totalUnreadChanged, this, &WidgetTray::refresh)
                << connect(backend, &Backend::statusChanged, this, &WidgetTray::refresh)
+               << connect(backend, &Backend::customStatusesChanged, this, &WidgetTray::refresh)
                << connect(backend, &Backend::signedInChanged, this, &WidgetTray::refresh);
     refresh();
 }
@@ -186,9 +187,31 @@ void WidgetTray::refresh() {
     for (int i = 0; i < Statuses.size(); ++i) {
         QAction *action = m_statusActions.at(i);
         action->setText(statusLabel(Statuses.at(i)));
-        action->setChecked(m_backend->status() == Statuses.at(i));
+        action->setChecked(m_backend->status() == Statuses.at(i) && m_backend->statusMessage().isEmpty());
         // Escolher um status pede uma conta com que ficar online.
         action->setEnabled(m_backend->signedIn());
+    }
+    // Os personalizados, pela mensagem e com o status depois.
+    // A ação clicada ainda está emitindo quando o status muda e isto roda.
+    for (QAction *action : std::as_const(m_customActions)) {
+        m_statusMenu.removeAction(action);
+        m_statusGroup->removeAction(action);
+        action->deleteLater();
+    }
+    m_customActions.clear();
+    const QVariantList customs = m_backend->customStatuses();
+    if (!customs.isEmpty())
+        m_customActions << m_statusMenu.addSeparator();
+    for (const QVariant &entry : customs) {
+        const QVariantMap custom = entry.toMap();
+        const QString kind = custom.value("status").toString(), message = custom.value("message").toString();
+        QAction *action = m_statusMenu.addAction(QStringLiteral("%1 — %2").arg(message, statusLabel(kind)));
+        action->setCheckable(true);
+        m_statusGroup->addAction(action);
+        action->setChecked(m_backend->status() == kind && m_backend->statusMessage() == message);
+        action->setEnabled(m_backend->signedIn());
+        connect(action, &QAction::triggered, this, [this, kind, message] { emit statusRequested(kind, message); });
+        m_customActions << action;
     }
     m_quit->setText(QCoreApplication::translate("TrayMenu", "Quit"));
 }
