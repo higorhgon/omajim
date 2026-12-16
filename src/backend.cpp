@@ -246,6 +246,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
             [this] { m_settings.setValue("ui/showOffline", m_contacts.showOffline()); });
     m_sidebarCollapsed = m_settings.value("ui/sidebarCollapsed", false).toBool();
     m_status = m_settings.value("account/status", "online").toString();
+    m_statusMessage = m_settings.value("account/statusMessage").toString();
 
     // Contacts' clients show who they talk to: Omajim, not QXmpp's defaults.
     if (auto *version = m_client->findExtension<QXmppVersionManager>()) {
@@ -1121,20 +1122,61 @@ void Backend::pickFile(const QString &method, const QString &title) {
     m_filePicker->openFile(title);
 }
 
-void Backend::setStatus(const QString &status) {
-    // A status picked by hand ends any automatic away.
-    m_statusBeforeIdle.clear();
-    applyStatus(status, true);
+// Custom statuses are kept as "status:message", the status first, as it
+// has no colon. Every account reads the same list.
+static const int MaxCustomStatuses = 10;
+
+QVariantList Backend::customStatuses() const {
+    QVariantList list;
+    for (const QString &entry : m_settings.value("status/custom").toStringList()) {
+        const qsizetype colon = entry.indexOf(':');
+        if (colon > 0)
+            list << QVariantMap{{"status", entry.left(colon)}, {"message", entry.mid(colon + 1)}};
+    }
+    return list;
 }
 
-void Backend::applyStatus(const QString &status, bool remember) {
+void Backend::setStatus(const QString &status, const QString &message) {
+    // A status picked by hand ends any automatic away.
+    m_statusBeforeIdle.clear();
+    m_messageBeforeIdle.clear();
+    const QString text = message.simplified();
+    applyStatus(status, text, true);
+    if (text.isEmpty() || status == "offline" || status != m_status)
+        return;
+    QStringList kept = m_settings.value("status/custom").toStringList();
+    const QString entry = status + ':' + text;
+    if (!kept.contains(entry)) {
+        kept << entry;
+        while (kept.size() > MaxCustomStatuses)
+            kept.removeFirst();
+        m_settings.setValue("status/custom", kept);
+    }
+    // Another account may have kept it first; this one's list changed too.
+    emit customStatusesChanged();
+}
+
+void Backend::removeCustomStatus(const QString &status, const QString &message) {
+    QStringList kept = m_settings.value("status/custom").toStringList();
+    if (kept.removeAll(status + ':' + message) == 0)
+        return;
+    m_settings.setValue("status/custom", kept);
+    emit customStatusesChanged();
+}
+
+void Backend::applyStatus(const QString &status, const QString &message, bool remember) {
     static const QStringList known{"online", "chat", "away", "xa", "dnd", "offline"};
     if (!known.contains(status))
         return;
-    if (status != m_status) {
+    // Offline has nothing to say.
+    const QString text = status == "offline" ? QString() : message;
+    if (status != m_status || text != m_statusMessage) {
         m_status = status;
-        if (remember)
+        m_statusMessage = text;
+        if (remember) {
             m_settings.setValue("account/status", status);
+            m_settings.setValue("account/statusMessage", text);
+        }
         emit statusChanged();
     }
     if (status == "offline") {
@@ -1394,6 +1436,8 @@ QXmppPresence Backend::ownPresence(const QString &status) const {
     QXmppPresence presence = presenceFor(status);
     if (m_ownIdleSince.isValid() && !m_statusBeforeIdle.isEmpty())
         presence.setLastUserInteraction(m_ownIdleSince);
+    if (status != "offline")
+        presence.setStatusText(m_statusMessage);
     if (m_ownAvatarKnown) {
         presence.setVCardUpdateType(m_ownAvatarHash.isEmpty() ? QXmppPresence::VCardUpdateNoPhoto
                                                                : QXmppPresence::VCardUpdateValidPhoto);
@@ -4043,8 +4087,10 @@ void Backend::setIdleLevel(int level) {
         m_ownIdleSince = {};
         if (!m_statusBeforeIdle.isEmpty()) {
             const QString previous = m_statusBeforeIdle;
+            const QString message = m_messageBeforeIdle;
             m_statusBeforeIdle.clear();
-            applyStatus(previous, false);
+            m_messageBeforeIdle.clear();
+            applyStatus(previous, message, false);
         }
         return;
     }
@@ -4055,9 +4101,11 @@ void Backend::setIdleLevel(int level) {
         // Contacts' clients show "idle since" from this (XEP-0319): away
         // began when the computer was last used, minutes before.
         m_ownIdleSince = QDateTime::currentDateTimeUtc().addSecs(-qint64(awayMinutes()) * 60);
+        m_messageBeforeIdle = m_statusMessage;
     }
     trace(QStringLiteral("idle: level %1").arg(level));
-    applyStatus(level >= 2 ? "xa" : "away", false);
+    // A message like "around for calls" wouldn't hold while away.
+    applyStatus(level >= 2 ? "xa" : "away", QString(), false);
 }
 
 QVariantList Backend::searchConversation(const QString &text) const {

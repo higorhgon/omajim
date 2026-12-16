@@ -126,9 +126,16 @@ janela: seus contatos à esquerda e a conversa à direita.
   leve (0,96); com `opaque` tudo fica sólido.
 - Certificados autoassinados: o Omajim mostra a impressão digital SHA-256 e
   só se autentica depois que você confia no certificado.
+- Status personalizado: no menu do avatar, "Status personalizado…" junta
+  um dos status (Disponível, Ocupado…) a uma mensagem sua, que os contatos
+  veem ao lado dele, como "Em reunião até as 15h". Ele fica salvo no menu
+  do avatar e no da bandeja para escolher de novo com um clique; o diálogo
+  lista os salvos, para retomar ou remover. Escolher um status comum tira a
+  mensagem.
 - Ausente automático, como no Gajim: depois de 5 minutos sem usar o
   computador, "Disponível" vira "Ausente", e depois de 15, "Indisponível";
-  ao voltar, o status anterior volta sozinho. Um status escolhido à mão não
+  ao voltar, o status anterior volta sozinho, com a mensagem personalizada,
+  que fica de fora enquanto ausente. Um status escolhido à mão não
   é mexido. A inatividade vem do compositor (ext-idle-notify), que respeita
   vídeos tocando; os tempos ficam em `~/.config/omajim/omajim.conf`
   (`idle/awayMinutes`, `idle/xaMinutes`; 0 desliga).

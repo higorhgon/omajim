@@ -80,8 +80,8 @@ signals:
     Q_SCRIPTABLE void LayoutUpdated(uint revision, int parent);
     void toggleWindowRequested();
     void quitRequested();
-    // A status picked here, for every account.
-    void statusRequested(const QString &status);
+    // A status picked here, for every account; a custom one has a message.
+    void statusRequested(const QString &status, const QString &message);
 
 private:
     DBusMenuLayoutItem build() const;
@@ -160,7 +160,7 @@ signals:
     void iconColorChanged();
     void toggleWindowRequested();
     void quitRequested();
-    void statusRequested(const QString &status);
+    void statusRequested(const QString &status, const QString &message);
 
 private slots:
     void onPortalSettingChanged(const QString &group, const QString &key, const QDBusVariant &value);

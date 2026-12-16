@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QActionGroup>
 #include <QList>
 #include <QMenu>
 #include <QObject>
@@ -33,7 +34,8 @@ signals:
     void iconColorChanged();
     void toggleWindowRequested();
     void quitRequested();
-    void statusRequested(const QString &status);
+    // Um status para todas as contas; o personalizado vem com a mensagem.
+    void statusRequested(const QString &status, const QString &message);
 
 private:
     void refresh();
@@ -50,6 +52,10 @@ private:
     QAction *m_toggle = nullptr;
     QAction *m_quit = nullptr;
     QList<QAction *> m_statusActions;
+    // Os status personalizados salvos, depois de uma linha; refeitos a cada
+    // refresh.
+    QList<QAction *> m_customActions;
+    QActionGroup *m_statusGroup = nullptr;
     bool m_lightTheme = false;
     QString m_iconColor = QStringLiteral("auto");
     QString m_settingsFile;

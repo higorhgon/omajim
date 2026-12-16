@@ -210,11 +210,11 @@ void Accounts::finishAdding() {
     emit listChanged();
 }
 
-void Accounts::setStatus(const QString &status) {
+void Accounts::setStatus(const QString &status, const QString &message) {
     for (Backend *backend : std::as_const(m_backends))
-        backend->setStatus(status);
+        backend->setStatus(status, message);
     if (m_adding)
-        m_adding->setStatus(status);
+        m_adding->setStatus(status, message);
 }
 
 void Accounts::setIdleLevel(int level) {

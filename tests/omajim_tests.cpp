@@ -2224,6 +2224,53 @@ private slots:
         QCOMPARE(backend.status(), QString("dnd"));
     }
 
+    void customStatusCarriesItsMessage() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        QSignalSpy kept(&backend, &Backend::customStatusesChanged);
+        backend.setStatus("dnd", "  Em   reunião ");
+        QCOMPARE(backend.status(), QString("dnd"));
+        QCOMPARE(backend.statusMessage(), QString("Em reunião"));
+        QCOMPARE(kept.count(), 1);
+        const QVariantList customs = backend.customStatuses();
+        QCOMPARE(customs.size(), 1);
+        QCOMPARE(customs.first().toMap().value("status").toString(), QString("dnd"));
+        QCOMPARE(customs.first().toMap().value("message").toString(), QString("Em reunião"));
+
+        // Setting it again doesn't keep it twice; a message with a colon is whole.
+        backend.setStatus("dnd", "Em reunião");
+        backend.setStatus("online", "Trabalhando: até 18h");
+        QCOMPARE(backend.customStatuses().size(), 2);
+        QCOMPARE(backend.customStatuses().last().toMap().value("message").toString(), QString("Trabalhando: até 18h"));
+
+        // Remembered for the next run, the message included.
+        {
+            Backend again(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+            QCOMPARE(again.status(), QString("online"));
+            QCOMPARE(again.statusMessage(), QString("Trabalhando: até 18h"));
+            QCOMPARE(again.customStatuses().size(), 2);
+        }
+
+        // Automatic away leaves the message out, and brings it back.
+        backend.setIdleLevel(1);
+        QCOMPARE(backend.status(), QString("away"));
+        QVERIFY(backend.statusMessage().isEmpty());
+        backend.setIdleLevel(0);
+        QCOMPARE(backend.status(), QString("online"));
+        QCOMPARE(backend.statusMessage(), QString("Trabalhando: até 18h"));
+
+        // A plain status has no message; the kept ones stay until removed.
+        backend.setStatus("away");
+        QVERIFY(backend.statusMessage().isEmpty());
+        QCOMPARE(backend.customStatuses().size(), 2);
+        backend.removeCustomStatus("dnd", "Em reunião");
+        QCOMPARE(backend.customStatuses().size(), 1);
+        backend.setStatus("offline", "Ignored");
+        QVERIFY(backend.statusMessage().isEmpty());
+        QCOMPARE(backend.customStatuses().size(), 1);
+    }
+
     void daysAreNamedAsTheyGetOlder() {
         const QLocale previous;
         QLocale::setDefault(QLocale("pt_BR"));
@@ -2976,6 +3023,20 @@ private slots:
         menu.Event(14, "clicked", QDBusVariant(0), 0);
         QCOMPARE(picked.count(), 1);
         QCOMPARE(picked.first().first().toString(), QString("dnd"));
+        QVERIFY(picked.first().at(1).toString().isEmpty());
+
+        // The custom statuses kept come after a line, and carry their message.
+        QSettings(dir.filePath("config/omajim.conf"), QSettings::IniFormat)
+            .setValue("status/custom", QStringList{"dnd:Em reunião"});
+        menu.GetLayout(0, -1, {}, layout);
+        const DBusMenuLayoutItem withCustom = layout.children.at(1);
+        QCOMPARE(withCustom.children.size(), 8);
+        QCOMPARE(withCustom.children.at(6).properties.value("type").toString(), QString("separator"));
+        QVERIFY(withCustom.children.at(7).properties.value("label").toString().startsWith("Em reunião"));
+        menu.Event(withCustom.children.at(7).id, "clicked", QDBusVariant(0), 0);
+        QCOMPARE(picked.count(), 2);
+        QCOMPARE(picked.last().at(0).toString(), QString("dnd"));
+        QCOMPARE(picked.last().at(1).toString(), QString("Em reunião"));
 
         QSignalSpy quit(&menu, &TrayMenu::quitRequested);
         QVERIFY(menu.EventGroup({DBusMenuEvent{4, "clicked", QDBusVariant(0), 0}}).isEmpty());
