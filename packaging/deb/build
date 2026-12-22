@@ -83,7 +83,7 @@ qxmpp_root=$cache/qxmpp-$qxmpp_version-qt$qt_version-$ID-$VERSION_ID
 if [[ ! -e $qxmpp_root/.done ]]; then
 	rm -rf "$qxmpp_root"
 	src=$(mktemp -d)
-	git clone -q --depth 1 --branch "$qxmpp_version" https://invent.kde.org/libraries/qxmpp.git "$src"
+	git clone -q --depth 1 --branch "$qxmpp_version" https://github.com/KDE/qxmpp.git "$src"
 	cmake -S "$src" -B "$src/build" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qtdir" \
 		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \

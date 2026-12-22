@@ -29,6 +29,17 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+# Strip -flto* from CFLAGS/CXXFLAGS so C crates bundled in the Rust staticlib
+# (e.g. libsqlite3-sys) always emit native object code linkable by g++/ld.
+if [ -n "${CFLAGS:-}" ]; then
+    CFLAGS="$(printf '%s' "$CFLAGS" | sed 's/-flto[^ ]*//g')"
+    export CFLAGS
+fi
+if [ -n "${CXXFLAGS:-}" ]; then
+    CXXFLAGS="$(printf '%s' "$CXXFLAGS" | sed 's/-flto[^ ]*//g')"
+    export CXXFLAGS
+fi
+
 if [ -n "$ANDROID_ABI" ]; then
     ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
     ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)}"
@@ -45,14 +56,18 @@ if [ -n "$ANDROID_ABI" ]; then
             CC_BIN="$TOOLCHAIN/aarch64-linux-android28-clang"
             export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_BIN"
             export CC_aarch64_linux_android="$CC_BIN"
+            export CXX_aarch64_linux_android="${CC_BIN}++"
             export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+            export RANLIB_aarch64_linux_android="$TOOLCHAIN/llvm-ranlib"
             ;;
         x86_64)
             TARGET="x86_64-linux-android"
             CC_BIN="$TOOLCHAIN/x86_64-linux-android28-clang"
             export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_BIN"
             export CC_x86_64_linux_android="$CC_BIN"
+            export CXX_x86_64_linux_android="${CC_BIN}++"
             export AR_x86_64_linux_android="$TOOLCHAIN/llvm-ar"
+            export RANLIB_x86_64_linux_android="$TOOLCHAIN/llvm-ranlib"
             ;;
         *)
             echo "Unsupported Android ABI: $ANDROID_ABI" >&2

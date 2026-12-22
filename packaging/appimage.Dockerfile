@@ -50,7 +50,7 @@ ENV PATH=${QTDIR}/bin:${PATH}
 
 # Instalada em /opt/qxmpp/usr, o formato que o qxmpp.pri espera de QXMPP_ROOT.
 RUN git clone -q --depth 1 --branch "$QXMPP_VERSION" \
-        https://invent.kde.org/libraries/qxmpp.git /tmp/qxmpp \
+        https://github.com/KDE/qxmpp.git /tmp/qxmpp \
     && cmake -S /tmp/qxmpp -B /tmp/qxmpp/build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QTDIR" \
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \

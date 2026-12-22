@@ -17,6 +17,8 @@ provides=('omajim' 'omajim-qt')
 # O pacote desta reescrita enquanto ela estava na branch qt.
 conflicts=('omajim-qt')
 replaces=('omajim-qt')
+# LTO do makepkg faz o cc do libsqlite3-sys emitir bitcode sem símbolos nativos no staticlib Rust.
+options=('!lto')
 source=()
 sha256sums=()
 

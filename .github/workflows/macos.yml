@@ -63,9 +63,7 @@ jobs:
         if: steps.cache-qxmpp.outputs.cache-hit != 'true'
         run: |
           cd "$RUNNER_TEMP"
-          curl -fL --retry 3 https://invent.kde.org/libraries/qxmpp/-/archive/v1.17.2/qxmpp-v1.17.2.tar.bz2 -o qxmpp.tar.bz2
-          echo '810aefa4f6c5f64ab5f2e169d89d2a84b2c7c4cd52fe353b4afa366a23abe0bc  qxmpp.tar.bz2' | shasum -a 256 -c
-          tar -xf qxmpp.tar.bz2
+          git clone --depth 1 --branch v1.17.2 https://github.com/KDE/qxmpp.git qxmpp-v1.17.2
           # O aplicativo usa o TLS nativo do Qt. OMEMO, arquivos criptografados
           # pela QXmpp e chamadas com GStreamer não fazem parte deste build.
           cmake -S qxmpp-v1.17.2 -B qxmpp-build \
