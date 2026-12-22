@@ -362,6 +362,8 @@ Item {
                     readonly property alias pictureBar: pictureBar
                     readonly property alias fileBadge: fileBadge
                     readonly property alias fileName: fileName
+                    readonly property bool hasCaption: line.body.indexOf("\n") >= 0
+                        || (line.body.indexOf(" ") >= 0 && !/\.[a-zA-Z0-9]{1,5}$/.test(line.body))
 
                     // A picture as a file: the picture fills the bubble, with the
                     // name, size, and actions over its lower edge, as in Gajim.
@@ -381,7 +383,34 @@ Item {
                             asynchronous: true
                             smooth: true
                             mipmap: Qt.platform.os !== "android"
-                            TapHandler { onTapped: backend.openFile(line.localPath) }
+                            TapHandler {
+                                onTapped: {
+                                    if (line.localPath !== "")
+                                        backend.openFile(line.localPath)
+                                    else if (line.transferState === "remote" || line.transferState === "failed")
+                                        backend.downloadFile(line.messageId)
+                                }
+                            }
+                        }
+
+                        // Centered download button over blurred WhatsApp previews before download.
+                        Rectangle {
+                            visible: line.localPath === "" && (line.transferState === "remote" || line.transferState === "failed")
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -18
+                            width: 48
+                            height: 48
+                            radius: 24
+                            color: Qt.rgba(0, 0, 0, 0.62)
+                            border.color: Qt.rgba(1, 1, 1, 0.25)
+                            AppIcon {
+                                anchors.centerIn: parent
+                                implicitWidth: 22
+                                implicitHeight: 22
+                                name: "download"
+                                color: "white"
+                            }
+                            TapHandler { onTapped: backend.downloadFile(line.messageId) }
                         }
 
                         Rectangle {
@@ -390,6 +419,7 @@ Item {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                             height: 46
+                            clip: true
                             color: Qt.rgba(0, 0, 0, 0.6)
 
                             RowLayout {
@@ -399,19 +429,23 @@ Item {
                                 spacing: 4
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     spacing: 0
                                     Label {
+                                        visible: !hasCaption
                                         Layout.fillWidth: true
                                         text: line.body
                                         color: "white"
                                         font.pixelSize: 12
+                                        maximumLineCount: 1
                                         elide: Text.ElideMiddle
                                     }
                                     Label {
                                         Layout.fillWidth: true
                                         text: line.fileDetails
-                                        color: Qt.rgba(1, 1, 1, 0.75)
-                                        font.pixelSize: 11
+                                        color: Qt.rgba(1, 1, 1, hasCaption ? 0.9 : 0.75)
+                                        font.pixelSize: hasCaption ? 12 : 11
+                                        maximumLineCount: 1
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -441,6 +475,18 @@ Item {
                                 color: line.ui.accent
                             }
                         }
+                    }
+
+                    // Multi-line or sentence caption sits neatly below the picture,
+                    // wrapped inside the bubble instead of overflowing the overlay bar.
+                    Label {
+                        visible: pictureCard.visible && hasCaption
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        text: line.body
+                        color: line.ui.foreground
+                        font.pixelSize: 14
+                        wrapMode: Text.Wrap
                     }
 
                     // Any other file: its kind, name, and size, with the actions on

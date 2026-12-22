@@ -53,6 +53,7 @@ Item {
 
     // The ring in the background color separates the dot from the picture.
     Rectangle {
+        visible: avatar.presence !== ""
         width: Math.round(avatar.width * 0.36)
         height: width
         radius: width / 2

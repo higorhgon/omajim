@@ -236,7 +236,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; onActivated: preferencesDialog.open() }
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: addContactDialog.open() }
-    Shortcut { sequence: "Ctrl+J"; context: Qt.ApplicationShortcut; enabled: backend.signedIn; onActivated: joinRoomDialog.open() }
+    Shortcut { sequence: "Ctrl+J"; context: Qt.ApplicationShortcut; enabled: backend.signedIn && backend.protocol !== "whatsapp"; onActivated: joinRoomDialog.open() }
     Shortcut {
         sequence: "Ctrl+O"
         context: Qt.ApplicationShortcut
@@ -246,7 +246,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Shift+O"
         context: Qt.ApplicationShortcut
-        enabled: backend.signedIn && backend.currentChat !== "" && !backend.currentChatIsRoom
+        enabled: backend.signedIn && backend.currentChat !== "" && !backend.currentChatIsRoom && backend.protocol !== "whatsapp"
         onActivated: backend.chooseFileToSend("direct")
     }
     Shortcut { sequence: "Ctrl+W"; context: Qt.ApplicationShortcut; enabled: backend.currentChat !== ""; onActivated: backend.closeConversation(backend.currentChat) }
@@ -567,12 +567,13 @@ ApplicationWindow {
             }
             IconButton {
                 iconName: "user-add"
-                description: qsTr("Add a contact (Ctrl+N)")
+                description: backend.protocol === "whatsapp" ? qsTr("New WhatsApp chat (Ctrl+N)") : qsTr("Add a contact (Ctrl+N)")
                 onClicked: addContactDialog.open()
             }
             // Group chats: joining one, or creating one of ours.
             IconButton {
                 id: roomsButton
+                visible: backend.protocol !== "whatsapp"
                 iconName: "users"
                 description: qsTr("Group chats")
                 checked: roomsMenu.visible
@@ -1101,32 +1102,39 @@ ApplicationWindow {
         AppDialog {
             id: addContactDialog
             objectName: "addContactDialog"
-            title: qsTr("Add contact")
-            subtitle: qsTr("They'll be asked to share their status with you.")
-            acceptText: qsTr("Add")
-            acceptEnabled: newJid.text.indexOf("@") > 0
+            readonly property bool wa: backend.protocol === "whatsapp"
+            title: wa ? qsTr("New WhatsApp chat") : qsTr("Add contact")
+            subtitle: wa ? qsTr("Enter the phone number with country code.") : qsTr("They'll be asked to share their status with you.")
+            acceptText: wa ? qsTr("Open chat") : qsTr("Add")
+            acceptEnabled: wa ? newJid.text.replace(/\D/g, "").length >= 8 : newJid.text.indexOf("@") > 0
             // Filled in by an xmpp: link, for the next opening only.
             property var preset: ({})
             onOpened: {
                 newJid.text = preset.jid || ""
                 newName.text = preset.name || ""
                 preset = {}
-                if (newJid.text === "")
+                if (newJid.text === "" || wa)
                     newJid.forceActiveFocus()
                 else
                     newName.forceActiveFocus()
             }
-            onAccepted: backend.addContact(newJid.text, newName.text)
+            onAccepted: {
+                if (wa)
+                    backend.openWhatsAppPhone(newJid.text)
+                else
+                    backend.addContact(newJid.text, newName.text)
+            }
 
             AppTextField {
                 id: newJid
                 Layout.fillWidth: true
-                placeholderText: qsTr("Address (name@server)")
-                inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
+                placeholderText: addContactDialog.wa ? qsTr("Phone (+55 19 99999-9999)") : qsTr("Address (name@server)")
+                inputMethodHints: addContactDialog.wa ? Qt.ImhDialableCharactersOnly : (Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase)
                 onAccepted: addContactDialog.accept()
             }
             AppTextField {
                 id: newName
+                visible: !addContactDialog.wa
                 Layout.fillWidth: true
                 placeholderText: qsTr("Name (optional)")
                 onAccepted: addContactDialog.accept()

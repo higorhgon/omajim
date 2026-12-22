@@ -1388,7 +1388,12 @@ Rectangle {
                     iconName: "paperclip"
                     description: qsTr("Send a file")
                     checked: sendMenu.visible
-                    onClicked: sendMenu.toggle(attachButton, 0, -sendMenu.implicitHeight - 4)
+                    onClicked: {
+                        if (backend.protocol === "whatsapp")
+                            backend.chooseFileToSend("server")
+                        else
+                            sendMenu.toggle(attachButton, 0, -sendMenu.implicitHeight - 4)
+                    }
 
                     AppMenu {
                         id: sendMenu
@@ -1401,6 +1406,7 @@ Rectangle {
                         // Straight to the person's device, as Pidgin takes
                         // files; a room has no device to send to.
                         AppMenuItem {
+                            visible: backend.protocol !== "whatsapp"
                             text: qsTr("Directly")
                             hint: "Ctrl+Shift+O"
                             enabled: !backend.currentChatIsRoom

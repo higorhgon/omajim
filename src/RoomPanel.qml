@@ -62,6 +62,7 @@ Popup {
 
         // The room: invite, settings, close.
         RowLayout {
+            visible: backend.protocol !== "whatsapp"
             Layout.fillWidth: true
             spacing: 2
             AppButton {
@@ -97,6 +98,7 @@ Popup {
             }
         }
         Rectangle {
+            visible: backend.protocol !== "whatsapp"
             Layout.fillWidth: true
             implicitHeight: 1
             color: panel.ui.border
@@ -120,8 +122,18 @@ Popup {
                 topPadding: 0
                 bottomPadding: 0
                 focusPolicy: Qt.NoFocus
-                // A click names them in the message field.
-                onClicked: if (!row.modelData.self) panel.mention(row.modelData.nickname)
+                // In WhatsApp groups, clicking a participant opens a direct chat;
+                // in XMPP rooms, it mentions them in the message field.
+                onClicked: {
+                    if (row.modelData.self)
+                        return
+                    if (backend.protocol === "whatsapp" && row.modelData.jid !== "") {
+                        panel.close()
+                        backend.openChat(row.modelData.jid)
+                    } else {
+                        panel.mention(row.modelData.nickname)
+                    }
+                }
                 background: Rectangle {
                     radius: Math.min(4, theme.radius)
                     color: row.hovered ? panel.ui.hover : "transparent"

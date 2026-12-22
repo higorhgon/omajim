@@ -457,6 +457,14 @@ Rectangle {
                     else
                         pane.focusList()
                 }
+                function looksLikePhone(raw) {
+                    if (backend.protocol !== "whatsapp")
+                        return false
+                    const s = raw.trim()
+                    if (!/^[+\d\s\-()]+$/.test(s))
+                        return false
+                    return s.replace(/\D/g, "").length >= 8
+                }
                 // Enter opens the first match on desktop; on mobile it just dismisses
                 // the keyboard so the user can pick from the filtered list.
                 onAccepted: {
@@ -467,6 +475,8 @@ Rectangle {
                     }
                     if (backend.contacts.count > 0)
                         backend.openChat(backend.contacts.jidAt(0))
+                    else if (looksLikePhone(text))
+                        backend.openWhatsAppPhone(text)
                     else if (/^[^@\s]+@[^@\s]+$/.test(text.trim()))
                         backend.openChat(text.trim())
                     else
@@ -548,7 +558,7 @@ Rectangle {
         }
         // The whole roster hides who's offline unless asked, as Pidgin does.
         AppCheckBox {
-            visible: backend.showAllContacts && !pane.searching && !backend.sidebarCollapsed
+            visible: backend.showAllContacts && !pane.searching && !backend.sidebarCollapsed && backend.protocol !== "whatsapp"
             Layout.leftMargin: 6
             Layout.topMargin: -4
             Layout.bottomMargin: -6
@@ -583,6 +593,19 @@ Rectangle {
             }
         }
 
+        AppButton {
+            visible: pane.searching && backend.contacts.count === 0 && search.looksLikePhone(search.text)
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            primary: true
+            text: qsTr("Start chat with %1").arg(search.text.trim())
+            onClicked: {
+                backend.openWhatsAppPhone(search.text)
+                search.text = ""
+            }
+        }
+
         ListView {
             id: list
             Layout.fillWidth: true
@@ -604,7 +627,7 @@ Rectangle {
 
             Keys.onReturnPressed: backend.openChat(backend.contacts.jidAt(currentIndex))
 
-            section.property: backend.contacts.browsing && !pane.searching ? "group" : ""
+            section.property: backend.contacts.browsing && !pane.searching && backend.protocol !== "whatsapp" ? "group" : ""
             section.criteria: ViewSection.FullString
             // A click on a group's name folds its people away, or back.
             section.delegate: ItemDelegate {
@@ -657,6 +680,13 @@ Rectangle {
                 required property string draft
                 // Left written in a conversation other than the open one.
                 readonly property bool showsDraft: !pane.searching && draft !== "" && !selected
+                function displayAddress(raw) {
+                    if (backend.protocol === "whatsapp" && raw.endsWith("@s.whatsapp.net"))
+                        return "+" + raw.slice(0, raw.indexOf("@"))
+                    return raw
+                }
+                Component.onCompleted: if (backend.protocol === "whatsapp" && avatar === "") backend.requestAvatar(jid)
+                onJidChanged: if (backend.protocol === "whatsapp" && avatar === "") backend.requestAvatar(jid)
 
                 readonly property bool selected: !win.compact && jid === backend.currentChat
                 readonly property bool picked: pane.pickedContact !== null && pane.pickedContact.jid === jid
@@ -739,7 +769,9 @@ Rectangle {
                         jid: row.jid
                         name: row.name
                         source: row.avatar
-                        presence: row.presence
+                        presence: backend.protocol === "whatsapp"
+                                  ? (row.presence === "online" ? "online" : "")
+                                  : row.presence
                         isRoom: row.isRoom
                         // The ring takes the row's color, so the dot stands apart.
                         ringColor: row.background.color.a > 0 ? row.background.color : pane.ui.panel
@@ -784,13 +816,14 @@ Rectangle {
                             text: row.showsDraft
                                   ? "<font color=\"" + pane.ui.accent + "\">" + qsTr("Draft:") + "</font> "
                                     + row.draft.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-                                  : !pane.searching && row.lastMessage !== ""
+                                  : !pane.searching && !(backend.contacts.browsing && backend.protocol === "whatsapp") && row.lastMessage !== ""
                                   ? (row.lastOutgoing ? qsTr("You: %1").arg(row.lastMessage) : row.lastMessage)
                                   : [pane.searching && row.group !== "" && row.group !== "#rooms" ? row.group : "",
-                                     row.statusText !== "" ? row.statusText : row.jid].filter(part => part !== "").join(" · ")
+                                     row.statusText !== "" ? row.statusText : row.displayAddress(row.jid)].filter(part => part !== "").join(" · ")
                             color: row.selected ? row.ink : pane.ui.muted
                             opacity: row.selected ? 0.75 : 1
                             font.pixelSize: 12
+                            maximumLineCount: 1
                             elide: Text.ElideRight
                         }
                     }
@@ -860,6 +893,19 @@ Rectangle {
             Layout.preferredWidth: 32
             Layout.preferredHeight: 1
             color: pane.ui.border
+        }
+
+        AppButton {
+            visible: pane.searching && backend.contacts.count === 0 && search.looksLikePhone(search.text)
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            primary: true
+            text: qsTr("Start chat with %1").arg(search.text.trim())
+            onClicked: {
+                backend.openWhatsAppPhone(search.text)
+                search.text = ""
+            }
         }
 
         ListView {

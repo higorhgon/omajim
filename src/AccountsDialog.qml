@@ -13,15 +13,16 @@ AppDialog {
     readonly property int enabledCount: accounts.list.filter(account => account.enabled).length
 
     function stateOf(account) {
+        const prefix = account.protocol === "whatsapp" ? "WhatsApp · " : ""
         if (!account.enabled)
-            return qsTr("Off")
+            return prefix + qsTr("Off")
         if (!account.signedIn)
-            return qsTr("Needs the password")
+            return prefix + (account.protocol === "whatsapp" ? qsTr("Not linked") : qsTr("Needs the password"))
         switch (account.connection) {
-        case "online": return qsTr("Connected")
-        case "connecting": return qsTr("Connecting…")
+        case "online": return prefix + qsTr("Connected")
+        case "connecting": return prefix + qsTr("Connecting…")
         }
-        return qsTr("Disconnected")
+        return prefix + qsTr("Disconnected")
     }
 
     title: qsTr("Accounts")
@@ -64,7 +65,10 @@ AppDialog {
                         rightPadding: 12
                         focusPolicy: Qt.NoFocus
                         onClicked: dialog.selected = modelData.jid
-                        onDoubleClicked: settingsDialog.openFor(modelData)
+                        onDoubleClicked: {
+                            if (modelData.protocol !== "whatsapp")
+                                settingsDialog.openFor(modelData)
+                        }
                         background: Rectangle {
                             color: row.picked ? dialog.ui.selection : row.hovered ? dialog.ui.hover : "transparent"
                         }
@@ -120,7 +124,7 @@ AppDialog {
         }
         AppButton {
             text: qsTr("Set up…")
-            enabled: dialog.chosen !== null
+            enabled: dialog.chosen !== null && dialog.chosen.protocol !== "whatsapp"
             onClicked: settingsDialog.openFor(dialog.chosen)
         }
         AppButton {
