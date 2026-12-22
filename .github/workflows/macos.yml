@@ -80,6 +80,9 @@ jobs:
       - name: Configura caminhos da QXmpp
         run: echo "QXMPP_PREFIX=$RUNNER_TEMP/qxmpp" >> "$GITHUB_ENV"
 
+      - name: Instala Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Testa
         run: ./bin/test
 

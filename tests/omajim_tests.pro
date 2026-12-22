@@ -5,6 +5,7 @@ TARGET = omajim_tests
 TEMPLATE = app
 
 include(../qxmpp.pri)
+include(../whatsapp.pri)
 INCLUDEPATH += ../src
 
 HEADERS += \
@@ -30,7 +31,8 @@ HEADERS += \
     ../src/textformat.h \
     ../src/theme.h \
     ../src/translator.h \
-    ../src/updater.h
+    ../src/updater.h \
+    ../src/whatsappclient.h
 
 RESOURCES += ../src/themes.qrc
 
@@ -39,6 +41,7 @@ SOURCES += \
     ../src/accounts.cpp \
     ../src/avatarstore.cpp \
     ../src/backend.cpp \
+    ../src/backend_whatsapp.cpp \
     ../src/composer.cpp \
     ../src/contactmodel.cpp \
     ../src/emojicatalog.cpp \
@@ -55,7 +58,8 @@ SOURCES += \
     ../src/textformat.cpp \
     ../src/theme.cpp \
     ../src/translator.cpp \
-    ../src/updater.cpp
+    ../src/updater.cpp \
+    ../src/whatsappclient.cpp
 
 linux {
     QT += dbus

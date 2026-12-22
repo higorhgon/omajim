@@ -2,6 +2,7 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build-wa" >/dev/null
 if [ "$(uname -s)" = Darwin ]; then
     mkdir -p "$ROOT/build/macos"
     cd "$ROOT/build/macos"

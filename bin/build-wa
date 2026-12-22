@@ -1,0 +1,70 @@
+#!/bin/sh
+# Compiles the Rust WhatsApp FFI static library (libomajim_wa.a) for the
+# requested target:
+#   bin/build-wa                       host target (Linux, macOS, Windows)
+#   bin/build-wa --target <triple>     explicit Rust target triple
+#   bin/build-wa --android <abi>       Android arm64-v8a or x86_64 via NDK
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+MANIFEST="$ROOT/whatsapp/Cargo.toml"
+
+TARGET=""
+ANDROID_ABI=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --target)
+            TARGET="$2"
+            shift 2
+            ;;
+        --android)
+            ANDROID_ABI="$2"
+            shift 2
+            ;;
+        *)
+            echo "Usage: $0 [--target <triple> | --android <arm64-v8a|x86_64>]" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [ -n "$ANDROID_ABI" ]; then
+    ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
+    ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)}"
+    if [ -z "$ANDROID_NDK_ROOT" ] || [ ! -d "$ANDROID_NDK_ROOT" ]; then
+        echo "ANDROID_NDK_ROOT not found" >&2
+        exit 1
+    fi
+    HOST_TAG="$(ls "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" | head -n 1)"
+    TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$HOST_TAG/bin"
+
+    case "$ANDROID_ABI" in
+        arm64-v8a)
+            TARGET="aarch64-linux-android"
+            CC_BIN="$TOOLCHAIN/aarch64-linux-android28-clang"
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_BIN"
+            export CC_aarch64_linux_android="$CC_BIN"
+            export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+            ;;
+        x86_64)
+            TARGET="x86_64-linux-android"
+            CC_BIN="$TOOLCHAIN/x86_64-linux-android28-clang"
+            export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_BIN"
+            export CC_x86_64_linux_android="$CC_BIN"
+            export AR_x86_64_linux_android="$TOOLCHAIN/llvm-ar"
+            ;;
+        *)
+            echo "Unsupported Android ABI: $ANDROID_ABI" >&2
+            exit 1
+            ;;
+    esac
+fi
+
+if [ -n "$TARGET" ]; then
+    cargo build --manifest-path "$MANIFEST" --release --target "$TARGET"
+    echo "$ROOT/whatsapp/target/$TARGET/release"
+else
+    cargo build --manifest-path "$MANIFEST" --release
+    echo "$ROOT/whatsapp/target/release"
+fi

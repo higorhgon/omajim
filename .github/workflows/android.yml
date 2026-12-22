@@ -56,6 +56,11 @@ jobs:
           git clone --depth 1 --branch v1.17.2 https://invent.kde.org/libraries/qxmpp.git "$HOME/Qt/deps/qxmpp"
           git clone --depth 1 https://github.com/KDAB/android_openssl.git "$HOME/Qt/deps/android_openssl"
 
+      - name: Instala Rust (target Android arm64-v8a)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
       - name: Compila o APK (arm64-v8a)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

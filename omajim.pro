@@ -10,6 +10,7 @@ TEMPLATE = app
 # QXMPP_ROOT points at an unpacked qxmpp package when the library isn't
 # installed yet; empty means the system copy in /usr.
 include(qxmpp.pri)
+include(whatsapp.pri)
 
 HEADERS += \
     src/accounts.h \
@@ -34,13 +35,15 @@ HEADERS += \
     src/textformat.h \
     src/theme.h \
     src/translator.h \
-    src/updater.h
+    src/updater.h \
+    src/whatsappclient.h
 
 SOURCES += \
     src/main.cpp \
     src/accounts.cpp \
     src/avatarstore.cpp \
     src/backend.cpp \
+    src/backend_whatsapp.cpp \
     src/composer.cpp \
     src/contactmodel.cpp \
     src/emojicatalog.cpp \
@@ -59,7 +62,8 @@ SOURCES += \
     src/textformat.cpp \
     src/theme.cpp \
     src/translator.cpp \
-    src/updater.cpp
+    src/updater.cpp \
+    src/whatsappclient.cpp
 
 RESOURCES += src/resources.qrc src/themes.qrc
 

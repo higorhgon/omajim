@@ -46,9 +46,11 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-svg
             mingw-w64-ucrt-x86_64-qt6-tools
             mingw-w64-ucrt-x86_64-qxmpp
+            mingw-w64-ucrt-x86_64-rust
 
       - name: Compila
         run: |
+          ./bin/build-wa >/dev/null
           mkdir build
           cd build
           qmake6 ../omajim.pro

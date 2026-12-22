@@ -15,7 +15,7 @@ jobs:
       - name: Instala as dependências
         run: |
           pacman -Syu --noconfirm --needed \
-            base-devel git \
+            base-devel git rust \
             qt6-base qt6-declarative qt6-wayland qt6-imageformats \
             qxmpp wayland wayland-protocols
 

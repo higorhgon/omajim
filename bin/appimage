@@ -21,6 +21,7 @@ build_appimage() {
     version="$3"
 
     cd "$work"
+    "$work/bin/build-wa" >/dev/null
     rm -rf build AppDir
     mkdir -p build
     (

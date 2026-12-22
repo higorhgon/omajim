@@ -42,6 +42,7 @@ fi
 
 BUILD_DIR="$ROOT/build/android-$ABI"
 mkdir -p "$BUILD_DIR"
+export OMAJIM_WA_LIB_DIR="$("$ROOT/bin/build-wa" --android "$ABI" | tail -n 1)"
 cd "$BUILD_DIR"
 
 "$QT_ANDROID_DIR/bin/qmake" "$ROOT/omajim.pro" \

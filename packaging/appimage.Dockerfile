@@ -61,3 +61,7 @@ RUN git clone -q --depth 1 --branch "$QXMPP_VERSION" \
     && rm -rf /tmp/qxmpp
 ENV QXMPP_ROOT=/opt/qxmpp
 ENV LD_LIBRARY_PATH=/opt/qxmpp/usr/lib
+
+# Toolchain Rust para compilar a biblioteca estática do WhatsApp (whatsapp/).
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
