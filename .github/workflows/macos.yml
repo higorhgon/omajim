@@ -81,6 +81,11 @@ jobs:
       - name: Instala Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: whatsapp
+
       - name: Testa
         run: ./bin/test
 

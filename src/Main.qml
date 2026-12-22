@@ -379,6 +379,7 @@ ApplicationWindow {
                 }
                 // Messages waiting on the other accounts.
                 Rectangle {
+                    id: othersBadge
                     readonly property int others: accounts.totalUnread - backend.contacts.totalUnread
                     visible: others > 0
                     Layout.alignment: Qt.AlignVCenter
@@ -386,6 +387,10 @@ ApplicationWindow {
                     implicitHeight: 18
                     radius: 9
                     color: win.ui.accent
+                    HoverHandler { id: othersHover }
+                    ToolTip.visible: othersHover.hovered
+                    ToolTip.delay: 250
+                    ToolTip.text: qsTr("%n unread message(s) in other accounts", "", othersBadge.others)
                     Label {
                         id: othersLabel
                         anchors.centerIn: parent

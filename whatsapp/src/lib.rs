@@ -421,6 +421,8 @@ struct Worker {
     target_to_chat: HashMap<String, String>,
     push_names: HashMap<String, String>,
     ephemeral: HashMap<String, u32>,
+    read_self_ids: std::collections::HashSet<String>,
+    read_self_until: HashMap<String, i64>,
     contacts_resynced: bool,
     preview_sem: Arc<tokio::sync::Semaphore>,
     qr: Option<String>,
@@ -470,6 +472,8 @@ impl Worker {
             target_to_chat,
             push_names: HashMap::new(),
             ephemeral: HashMap::new(),
+            read_self_ids: std::collections::HashSet::new(),
+            read_self_until: HashMap::new(),
             contacts_resynced: false,
             preview_sem: Arc::new(tokio::sync::Semaphore::new(4)),
             qr: None,
@@ -1466,6 +1470,12 @@ impl Worker {
                 let kind = match receipt.r#type {
                     ReceiptType::Delivered | ReceiptType::Inactive => Some("delivered"),
                     ReceiptType::Read | ReceiptType::Played => Some("read"),
+                    ReceiptType::ReadSelf | ReceiptType::PlayedSelf => {
+                        for id in &receipt.message_ids {
+                            self.read_self_ids.insert(id.to_string());
+                        }
+                        Some("read_self")
+                    }
                     _ => None,
                 };
                 if let Some(kind) = kind {
@@ -1473,6 +1483,36 @@ impl Worker {
                         chat,
                         message_ids: receipt.message_ids.iter().map(|id| id.to_string()).collect(),
                         kind: kind.to_owned(),
+                    });
+                }
+            }
+            E::MarkChatAsReadUpdate(update) => {
+                if update.jid.is_lid()
+                    && !self.lid_to_pn.contains_key(update.jid.user_base())
+                    && let Some(client) = self.client.clone()
+                    && let Ok(Some(entry)) = client.get_lid_pn_entry(&update.jid).await
+                {
+                    self.learn_lid_user(&entry.lid, &entry.phone_number);
+                }
+                let chat = self.canonical(&update.jid);
+                if update.action.read.unwrap_or(true) {
+                    let through = update
+                        .action
+                        .message_range
+                        .as_option()
+                        .and_then(|r| r.last_message_timestamp)
+                        .map(|ts| normalize_unix_ts(ts.max(0) as u64))
+                        .unwrap_or_else(|| update.timestamp.timestamp());
+                    if through > 0 {
+                        self.read_self_until
+                            .entry(chat.clone())
+                            .and_modify(|t| *t = (*t).max(through))
+                            .or_insert(through);
+                    }
+                    self.sink.emit(&OutEvent::Receipt {
+                        chat,
+                        message_ids: Vec::new(),
+                        kind: "read_self".to_owned(),
                     });
                 }
             }
@@ -1561,6 +1601,18 @@ impl Worker {
         }
         let stamp = info.timestamp.timestamp();
         let is_group = info.source.chat.is_group();
+        if outgoing {
+            self.read_self_until
+                .entry(chat.clone())
+                .and_modify(|t| *t = (*t).max(stamp))
+                .or_insert(stamp);
+        }
+        let already_read = !outgoing
+            && (self.read_self_ids.contains(info.id.as_str())
+                || self
+                    .read_self_until
+                    .get(&chat)
+                    .is_some_and(|&until| stamp <= until));
 
         self.emit_parsed_message(
             &info.id,
@@ -1571,7 +1623,7 @@ impl Worker {
             stamp,
             is_group,
             message,
-            false,
+            already_read,
         );
     }
 

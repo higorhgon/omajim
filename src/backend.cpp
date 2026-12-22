@@ -1468,9 +1468,12 @@ void Backend::openHistory() {
     }
     const auto unread = m_history.unreadCounts();
     for (auto it = unread.cbegin(); it != unread.cend(); ++it) {
-        if (isWhatsApp() && m_history.lastLine(it.key()).id == 0) {
-            m_history.setUnread(it.key(), 0);
-            continue;
+        if (isWhatsApp()) {
+            const HistoryEntry last = m_history.lastLine(it.key());
+            if (last.id == 0 || last.outgoing) {
+                m_history.setUnread(it.key(), 0);
+                continue;
+            }
         }
         if (!m_contacts.isOpen(it.key()))
             openConversation(it.key());

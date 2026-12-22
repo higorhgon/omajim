@@ -568,7 +568,10 @@ void Backend::handleWhatsAppMessage(const QVariantMap &msg) {
     const Delivery delivery = isHistory ? Delivery::ArchivedSilently : Delivery::Live;
     addEntry(entry, delivery);
 
-    if (!outgoing && !isHistory) {
+    if (outgoing && !isHistory) {
+        clearUnread(chat);
+        m_waUnreadIds.remove(chat);
+    } else if (!outgoing && !isHistory) {
         m_waUnreadIds[chat].append(id);
         if (chat == m_currentChat && m_windowActive)
             markRead(chat);
@@ -638,6 +641,11 @@ void Backend::handleWhatsAppReaction(const QString &chat, const QString &message
 void Backend::handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
                                     const QString &kind) {
     const QString bare = normalizedJid(chat);
+    if (kind == QLatin1String("read_self")) {
+        clearUnread(bare);
+        m_waUnreadIds.remove(bare);
+        return;
+    }
     for (const QString &id : messageIds) {
         if (kind == QLatin1String("read")) {
             QDateTime upto = m_history.markReadUpTo(bare, id);
