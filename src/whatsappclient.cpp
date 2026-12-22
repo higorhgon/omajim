@@ -1,0 +1,285 @@
+#include "whatsappclient.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+
+#ifdef OMAJIM_HAS_WHATSAPP
+#include "omajim_wa.h"
+#endif
+
+WhatsAppClient::WhatsAppClient(QObject *parent) : QObject(parent) {}
+
+WhatsAppClient::~WhatsAppClient() {
+    stop();
+}
+
+bool WhatsAppClient::isAvailable() {
+#ifdef OMAJIM_HAS_WHATSAPP
+    return true;
+#else
+    return false;
+#endif
+}
+
+void WhatsAppClient::eventTrampoline(void *userdata, const char *jsonUtf8) {
+    if (!userdata || !jsonUtf8)
+        return;
+    auto *self = static_cast<WhatsAppClient *>(userdata);
+    QByteArray copy(jsonUtf8);
+    QMetaObject::invokeMethod(
+        self,
+        [self, copy = std::move(copy)]() { self->handleEventJson(copy); },
+        Qt::QueuedConnection);
+}
+
+void WhatsAppClient::start(const QString &dataDir, const QString &deviceName) {
+#ifdef OMAJIM_HAS_WHATSAPP
+    if (!m_handle) {
+        const QByteArray dirBytes = dataDir.toUtf8();
+        const QByteArray nameBytes = deviceName.toUtf8();
+        m_handle = omajim_wa_create(dirBytes.constData(), nameBytes.constData(),
+                                    &WhatsAppClient::eventTrampoline, this);
+        if (!m_handle) {
+            emit statusChanged(QStringLiteral("failed"), {}, {}, {}, {},
+                               QStringLiteral("Could not initialize WhatsApp runtime"));
+            return;
+        }
+    }
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("start")}});
+#else
+    Q_UNUSED(dataDir);
+    Q_UNUSED(deviceName);
+    emit statusChanged(QStringLiteral("failed"), {}, {}, {}, {},
+                       QStringLiteral("WhatsApp support was not compiled into this build"));
+#endif
+}
+
+void WhatsAppClient::stop() {
+#ifdef OMAJIM_HAS_WHATSAPP
+    if (m_handle) {
+        OmajimWaHandle *handle = m_handle;
+        m_handle = nullptr;
+        omajim_wa_destroy(handle);
+    }
+#endif
+}
+
+void WhatsAppClient::logout() {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("logout")}});
+}
+
+void WhatsAppClient::pairPhone(const QString &phone) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("pair_phone")},
+                 {QStringLiteral("phone"), phone}});
+}
+
+void WhatsAppClient::sendText(const QString &clientId, const QString &chat, const QString &text,
+                              const QString &replyId, const QString &replySender,
+                              const QString &replyBody) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("send_text")},
+                    {QStringLiteral("client_id"), clientId},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("text"), text}};
+    if (!replyId.isEmpty()) {
+        cmd.insert(QStringLiteral("reply_id"), replyId);
+        if (!replySender.isEmpty())
+            cmd.insert(QStringLiteral("reply_sender"), replySender);
+        if (!replyBody.isEmpty())
+            cmd.insert(QStringLiteral("reply_body"), replyBody);
+    }
+    sendCommand(cmd);
+}
+
+void WhatsAppClient::editText(const QString &chat, const QString &messageId, const QString &text) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("edit_text")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("message_id"), messageId},
+                 {QStringLiteral("text"), text}});
+}
+
+void WhatsAppClient::sendReaction(const QString &chat, const QString &messageId, bool fromMe,
+                                  const QString &sender, const QString &emoji) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("send_reaction")},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("message_id"), messageId},
+                    {QStringLiteral("from_me"), fromMe},
+                    {QStringLiteral("emoji"), emoji}};
+    if (!sender.isEmpty())
+        cmd.insert(QStringLiteral("sender"), sender);
+    sendCommand(cmd);
+}
+
+void WhatsAppClient::sendFile(const QString &clientId, const QString &chat, const QString &path,
+                              const QString &caption, bool isImage) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("send_file")},
+                    {QStringLiteral("client_id"), clientId},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("path"), path},
+                    {QStringLiteral("is_image"), isImage}};
+    if (!caption.isEmpty())
+        cmd.insert(QStringLiteral("caption"), caption);
+    sendCommand(cmd);
+}
+
+void WhatsAppClient::downloadMedia(const QString &messageId, const QString &chat,
+                                   const QString &mediaJson, const QString &destPath) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("download_media")},
+                 {QStringLiteral("message_id"), messageId},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("media_json"), mediaJson},
+                 {QStringLiteral("dest_path"), destPath}});
+}
+
+void WhatsAppClient::fetchPreview(const QString &messageId, const QString &chat,
+                                  const QString &mediaJson, const QString &destPath) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("fetch_preview")},
+                 {QStringLiteral("message_id"), messageId},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("media_json"), mediaJson},
+                 {QStringLiteral("dest_path"), destPath}});
+}
+
+void WhatsAppClient::sendTyping(const QString &chat, bool composing) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("send_typing")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("composing"), composing}});
+}
+
+void WhatsAppClient::markRead(const QString &chat, const QStringList &messageIds,
+                              const QString &sender) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("mark_read")},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("message_ids"), messageIds}};
+    if (!sender.isEmpty())
+        cmd.insert(QStringLiteral("sender"), sender);
+    sendCommand(cmd);
+}
+
+void WhatsAppClient::fetchAvatar(const QString &jid, const QString &destPath) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("fetch_avatar")},
+                 {QStringLiteral("jid"), jid},
+                 {QStringLiteral("dest_path"), destPath}});
+}
+
+void WhatsAppClient::setPresence(bool available) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("set_presence")},
+                 {QStringLiteral("available"), available}});
+}
+
+void WhatsAppClient::fetchGroupInfo(const QString &chat) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("fetch_group_info")},
+                 {QStringLiteral("chat"), chat}});
+}
+
+void WhatsAppClient::startChat(const QString &phone) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("start_chat")},
+                 {QStringLiteral("phone"), phone}});
+}
+
+void WhatsAppClient::sendCommand(const QVariantMap &cmd) {
+#ifdef OMAJIM_HAS_WHATSAPP
+    if (!m_handle)
+        return;
+    const QByteArray payload = QJsonDocument::fromVariant(cmd).toJson(QJsonDocument::Compact);
+    omajim_wa_send_command(m_handle, payload.constData());
+#else
+    Q_UNUSED(cmd);
+#endif
+}
+
+void WhatsAppClient::handleEventJson(const QByteArray &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (!doc.isObject())
+        return;
+    const QJsonObject obj = doc.object();
+    const QString ev = obj.value(QStringLiteral("event")).toString();
+
+    if (ev == QLatin1String("status")) {
+        emit statusChanged(obj.value(QStringLiteral("state")).toString(),
+                           obj.value(QStringLiteral("qr")).toString(),
+                           obj.value(QStringLiteral("pair_code")).toString(),
+                           obj.value(QStringLiteral("own_jid")).toString(),
+                           obj.value(QStringLiteral("own_name")).toString(),
+                           obj.value(QStringLiteral("error")).toString());
+    } else if (ev == QLatin1String("chat")) {
+        emit chatReceived(obj.value(QStringLiteral("jid")).toString(),
+                          obj.value(QStringLiteral("name")).toString(),
+                          obj.value(QStringLiteral("is_group")).toBool(),
+                          obj.value(QStringLiteral("last_activity")).toInteger(0),
+                          obj.value(QStringLiteral("unread")).toInt(0));
+    } else if (ev == QLatin1String("contact")) {
+        emit contactReceived(obj.value(QStringLiteral("jid")).toString(),
+                             obj.value(QStringLiteral("name")).toString(),
+                             obj.value(QStringLiteral("is_book")).toBool());
+    } else if (ev == QLatin1String("avatar")) {
+        emit avatarReceived(obj.value(QStringLiteral("jid")).toString(),
+                            obj.value(QStringLiteral("path")).toString());
+    } else if (ev == QLatin1String("message")) {
+        emit messageReceived(obj.toVariantMap());
+    } else if (ev == QLatin1String("message_sent")) {
+        emit messageSent(obj.value(QStringLiteral("client_id")).toString(),
+                         obj.value(QStringLiteral("id")).toString(),
+                         obj.value(QStringLiteral("chat")).toString(),
+                         obj.value(QStringLiteral("stamp")).toInteger(0));
+    } else if (ev == QLatin1String("message_failed")) {
+        emit messageFailed(obj.value(QStringLiteral("client_id")).toString(),
+                           obj.value(QStringLiteral("chat")).toString(),
+                           obj.value(QStringLiteral("error")).toString());
+    } else if (ev == QLatin1String("message_edited")) {
+        emit messageEdited(obj.value(QStringLiteral("chat")).toString(),
+                           obj.value(QStringLiteral("id")).toString(),
+                           obj.value(QStringLiteral("body")).toString());
+    } else if (ev == QLatin1String("reaction")) {
+        emit reactionReceived(obj.value(QStringLiteral("chat")).toString(),
+                              obj.value(QStringLiteral("message_id")).toString(),
+                              obj.value(QStringLiteral("sender")).toString(),
+                              obj.value(QStringLiteral("emoji")).toString());
+    } else if (ev == QLatin1String("receipt")) {
+        QStringList ids;
+        const QJsonArray arr = obj.value(QStringLiteral("message_ids")).toArray();
+        ids.reserve(arr.size());
+        for (const QJsonValue &v : arr)
+            ids << v.toString();
+        emit receiptReceived(obj.value(QStringLiteral("chat")).toString(), ids,
+                             obj.value(QStringLiteral("kind")).toString());
+    } else if (ev == QLatin1String("typing")) {
+        emit typingReceived(obj.value(QStringLiteral("chat")).toString(),
+                            obj.value(QStringLiteral("sender")).toString(),
+                            obj.value(QStringLiteral("composing")).toBool());
+    } else if (ev == QLatin1String("presence")) {
+        emit presenceReceived(obj.value(QStringLiteral("jid")).toString(),
+                              obj.value(QStringLiteral("online")).toBool(),
+                              obj.value(QStringLiteral("last_seen")).toInteger(0));
+    } else if (ev == QLatin1String("media_downloaded")) {
+        emit mediaDownloaded(obj.value(QStringLiteral("id")).toString(),
+                             obj.value(QStringLiteral("chat")).toString(),
+                             obj.value(QStringLiteral("path")).toString(),
+                             obj.value(QStringLiteral("ok")).toBool(),
+                             obj.value(QStringLiteral("error")).toString());
+    } else if (ev == QLatin1String("group_participants")) {
+        QStringList people;
+        const QJsonArray arr = obj.value(QStringLiteral("participants")).toArray();
+        people.reserve(arr.size());
+        for (const QJsonValue &v : arr)
+            people << v.toString();
+        emit groupParticipantsReceived(obj.value(QStringLiteral("chat")).toString(),
+                                       obj.value(QStringLiteral("subject")).toString(), people);
+    } else if (ev == QLatin1String("chat_started")) {
+        emit chatStarted(obj.value(QStringLiteral("phone")).toString(),
+                         obj.value(QStringLiteral("jid")).toString(),
+                         obj.value(QStringLiteral("error")).toString());
+    } else if (ev == QLatin1String("history_batch")) {
+        emit historyBatchReceived(obj.value(QStringLiteral("contacts")).toArray().toVariantList(),
+                                  obj.value(QStringLiteral("chats")).toArray().toVariantList(),
+                                  obj.value(QStringLiteral("messages")).toArray().toVariantList());
+    } else if (ev == QLatin1String("lid_mapping")) {
+        emit lidMappingReceived(obj.value(QStringLiteral("lid")).toString(),
+                                obj.value(QStringLiteral("pn")).toString());
+    } else if (ev == QLatin1String("preview_ready")) {
+        emit previewReady(obj.value(QStringLiteral("id")).toString(),
+                          obj.value(QStringLiteral("chat")).toString(),
+                          obj.value(QStringLiteral("path")).toString());
+    }
+}

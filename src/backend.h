@@ -49,6 +49,7 @@ class QXmppTransferJob;
 class QXmppTransferManager;
 class QXmppVCardManager;
 class SecretStore;
+class WhatsAppClient;
 
 // One XMPP account: its connection, roster, conversations, and file
 // transfers, handed to QML as `backend`.
@@ -57,6 +58,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool starting READ starting NOTIFY signedInChanged)
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(QString jid READ jid NOTIFY signedInChanged)
+    Q_PROPERTY(QString protocol READ protocol NOTIFY protocolChanged)
+    Q_PROPERTY(bool whatsappAvailable READ whatsappAvailable CONSTANT)
+    Q_PROPERTY(QString pairingQr READ pairingQr NOTIFY pairingChanged)
+    Q_PROPERTY(QString pairingCode READ pairingCode NOTIFY pairingChanged)
+    Q_PROPERTY(QString pairingStatus READ pairingStatus NOTIFY pairingChanged)
     Q_PROPERTY(QString host READ host NOTIFY signedInChanged)
     Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
     Q_PROPERTY(bool savePassword READ savePassword WRITE setSavePassword NOTIFY savePasswordChanged)
@@ -128,6 +134,12 @@ public:
     bool starting() const { return m_starting; }
     bool signedIn() const { return m_signedIn; }
     QString jid() const { return m_jid; }
+    QString protocol() const { return m_protocol; }
+    bool isWhatsApp() const { return m_protocol == QLatin1String("whatsapp"); }
+    bool whatsappAvailable() const;
+    QString pairingQr() const { return m_waQr; }
+    QString pairingCode() const { return m_waPairCode; }
+    QString pairingStatus() const { return m_waState; }
     QString host() const;
     // The account this one is for, set before start(); a new one stays
     // empty until someone signs in.
@@ -218,6 +230,11 @@ public:
     SmileyStore *smileys() { return m_smileys; }
 
     Q_INVOKABLE void signIn(const QString &jid, const QString &password, const QString &host, bool remember);
+    Q_INVOKABLE void startWhatsAppPairing();
+    Q_INVOKABLE void requestWhatsAppPairCode(const QString &phone);
+    Q_INVOKABLE void cancelWhatsAppPairing();
+    Q_INVOKABLE void openWhatsAppPhone(const QString &phone);
+    Q_INVOKABLE void requestAvatar(const QString &jid);
     // The signed-in account for the phone, as {link, code}: an
     // omajim://login?… link sealed with the code (see LoginLink), empty
     // when there's no password or the account doesn't fit in a QR code.
@@ -385,6 +402,8 @@ public:
 
 signals:
     void signedInChanged();
+    void protocolChanged();
+    void pairingChanged();
     void connectionStateChanged();
     void statusChanged();
     void customStatusesChanged();
@@ -444,6 +463,38 @@ private:
     };
 
     void connectToServer();
+    void ensureWhatsAppClient();
+    QString whatsAppDataDir() const;
+    void handleWhatsAppStatus(const QString &state, const QString &qr, const QString &pairCode,
+                              const QString &ownJid, const QString &ownName, const QString &error);
+    void handleWhatsAppChat(const QString &jid, const QString &name, bool isGroup,
+                            qint64 lastActivity, int unread);
+    void handleWhatsAppContact(const QString &jid, const QString &name, bool isBook);
+    void handleWhatsAppAvatar(const QString &jid, const QString &path);
+    void handleWhatsAppMessage(const QVariantMap &msg);
+    void handleWhatsAppMessageSent(const QString &clientId, const QString &id,
+                                   const QString &chat, qint64 stamp);
+    void handleWhatsAppMessageFailed(const QString &clientId, const QString &chat,
+                                     const QString &error);
+    void handleWhatsAppMessageEdited(const QString &chat, const QString &id, const QString &body);
+    void handleWhatsAppReaction(const QString &chat, const QString &messageId,
+                                const QString &sender, const QString &emoji);
+    void handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
+                               const QString &kind);
+    void handleWhatsAppTyping(const QString &chat, const QString &sender, bool composing);
+    void handleWhatsAppPresence(const QString &jid, bool online, qint64 lastSeen);
+    void handleWhatsAppMediaDownloaded(const QString &id, const QString &chat,
+                                       const QString &path, bool ok, const QString &error);
+    void handleWhatsAppGroupParticipants(const QString &chat, const QString &subject,
+                                         const QStringList &participants);
+    void handleWhatsAppChatStarted(const QString &phone, const QString &jid, const QString &error);
+    void handleWhatsAppHistoryBatch(const QVariantList &contacts, const QVariantList &chats,
+                                    const QVariantList &messages);
+    void handleWhatsAppLidMapping(const QString &lid, const QString &pn);
+    void handleWhatsAppPreviewReady(const QString &id, const QString &chat, const QString &path);
+    bool sendWhatsAppMessage(const QString &body);
+    void sendWhatsAppFile(const QFileInfo &info);
+    void downloadWhatsAppFile(qint64 messageId);
     // Changes the status; remember false leaves the saved one as it was.
     void applyStatus(const QString &status, const QString &message, bool remember);
     // An empty server follows the domain's SRV records.
@@ -528,6 +579,7 @@ private:
     bool applyCorrection(const HistoryEntry &correction, const QString &replaceId);
     bool sendCorrection(const QString &body, const QString &xhtml = {});
     QString beginEditing(const HistoryEntry &entry);
+    QString senderDisplayName(const QString &sender) const;
     QString authorOf(const HistoryEntry &entry) const;
     // Fills in a line's quote and reactions on screen.
     void decorate(const HistoryEntry &entry);
@@ -665,6 +717,26 @@ private:
     QStringList m_gajimSettings;
     QStringList m_gajimHistories;
     QString m_jid;
+    QString m_protocol = QStringLiteral("xmpp");
+    std::unique_ptr<WhatsAppClient> m_wa;
+    QString m_waState;
+    QString m_waQr;
+    QString m_waPairCode;
+    QString m_waPendingDir;
+    QHash<QString, qint64> m_waPendingSends;
+    QHash<QString, qint64> m_waDownloads;
+    QHash<QString, qint64> m_waPreviewFetching;
+    QHash<QString, QStringList> m_waGroupParticipants;
+    QHash<QString, QStringList> m_waUnreadIds;
+    QHash<QString, QString> m_waLidToPn;
+    QSet<QString> m_waAvatarRequested;
+    struct PendingWaContact { QString jid; QString name; bool isBook; };
+    QList<PendingWaContact> m_waContactQueue;
+    QTimer *m_waContactTimer = nullptr;
+    QVariantList m_waHistoryQueue;
+    QTimer *m_waHistoryTimer = nullptr;
+    void flushWhatsAppContacts();
+    void drainWhatsAppHistory();
     QString m_password;
     QString m_status = QStringLiteral("online");
     QString m_statusMessage;

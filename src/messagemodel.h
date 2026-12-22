@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QAbstractListModel>
 #include <QHash>
 #include <QSet>
@@ -64,6 +66,8 @@ public:
     // ([{emoji, count, mine, who}]), worked out by the backend.
     void setReply(qint64 id, const QVariantMap &reply);
     void setReactions(qint64 id, const QVariantList &reactions);
+    void setSenderFormatter(std::function<QString(const QString &)> formatter);
+    void refreshSenders();
     HistoryEntry entry(qint64 id) const;
     // The line with this message id or server id, for jumping to it; -1 if none.
     Q_INVOKABLE int rowOfMessage(const QString &messageId) const;
@@ -99,4 +103,5 @@ private:
     QSet<qint64> m_held;
     QHash<qint64, QVariantMap> m_replies;
     QHash<qint64, QVariantList> m_reactions;
+    std::function<QString(const QString &)> m_senderFormatter;
 };

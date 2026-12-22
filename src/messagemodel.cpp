@@ -25,7 +25,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const {
     case StateRole: return entry.state;
     case ProgressRole: return m_progress.value(entry.id, entry.state == "done" ? 1.0 : 0.0);
     case DeliveredRole: return entry.delivered;
-    case SenderRole: return entry.sender;
+    case SenderRole: return m_senderFormatter ? m_senderFormatter(entry.sender) : entry.sender;
     case UrlRole: return entry.url;
     case EditedRole: return entry.edited;
     case ForwardedRole: return entry.forwarded;
@@ -247,6 +247,15 @@ void MessageModel::setReactions(qint64 id, const QVariantList &reactions) {
     const int row = rowOf(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {ReactionsRole});
+}
+
+void MessageModel::setSenderFormatter(std::function<QString(const QString &)> formatter) {
+    m_senderFormatter = std::move(formatter);
+}
+
+void MessageModel::refreshSenders() {
+    if (!m_entries.isEmpty())
+        emit dataChanged(index(0), index(m_entries.size() - 1), {SenderRole});
 }
 
 HistoryEntry MessageModel::entry(qint64 id) const {

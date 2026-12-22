@@ -29,8 +29,8 @@ struct VersionSpec {
     int group2Data;
 };
 
-// ISO/IEC 18004 Level M, Versions 1..10.
-constexpr std::array<VersionSpec, 10> kVersions = {{
+// ISO/IEC 18004 Level M, Versions 1..16.
+constexpr std::array<VersionSpec, 16> kVersions = {{
     {1,  21,  16, 10, 1, 16, 0,  0},
     {2,  25,  28, 16, 1, 28, 0,  0},
     {3,  29,  44, 26, 1, 44, 0,  0},
@@ -41,6 +41,12 @@ constexpr std::array<VersionSpec, 10> kVersions = {{
     {8,  49, 154, 22, 2, 38, 2, 39},
     {9,  53, 182, 22, 3, 36, 2, 37},
     {10, 57, 216, 26, 4, 43, 1, 44},
+    {11, 61, 254, 30, 1, 50, 4, 51},
+    {12, 65, 290, 22, 6, 36, 2, 37},
+    {13, 69, 334, 22, 8, 37, 1, 38},
+    {14, 73, 365, 24, 4, 40, 5, 41},
+    {15, 77, 415, 24, 5, 41, 5, 42},
+    {16, 81, 453, 28, 7, 45, 3, 46},
 }};
 
 uint8_t gfMul(uint8_t a, uint8_t b) {
@@ -90,6 +96,12 @@ std::vector<int> alignmentCenters(int version) {
     case 8: return {6, 24, 42};
     case 9: return {6, 26, 46};
     case 10: return {6, 28, 50};
+    case 11: return {6, 30, 54};
+    case 12: return {6, 32, 58};
+    case 13: return {6, 34, 62};
+    case 14: return {6, 26, 46, 66};
+    case 15: return {6, 26, 48, 70};
+    case 16: return {6, 26, 50, 74};
     default: return {};
     }
 }

@@ -19,7 +19,9 @@ Notifier::Notifier(QObject *parent) : QObject(parent) {
     }
 }
 
-void Notifier::notify(const QString &key, const QString &title, const QString &body) {
+void Notifier::notify(const QString &key, const QString &title, const QString &body,
+                      const QString &iconPath) {
+    Q_UNUSED(iconPath);
     const QJniObject context = QNativeInterface::QAndroidApplication::context();
     if (context.isValid()) {
         QJniObject::callStaticMethod<void>(

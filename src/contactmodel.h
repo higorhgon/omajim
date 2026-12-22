@@ -73,6 +73,9 @@ public:
     int totalUnread() const;
     bool showOffline() const { return m_showOffline; }
     void setShowOffline(bool show);
+    void setWhatsAppMode(bool on);
+    void beginBatch();
+    void endBatch();
     static constexpr int InactiveDays = 30;
     // When they were last around (or first known); only moves forward.
     void setSeen(const QString &jid, const QDateTime &seen);
@@ -140,5 +143,8 @@ private:
     QString m_filter;
     bool m_browsing = false;
     bool m_showOffline = false;
+    bool m_whatsAppMode = false;
+    int m_batchDepth = 0;
+    bool m_batchDirty = false;
     QDateTime m_now;
 };

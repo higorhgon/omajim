@@ -6,7 +6,7 @@
 #include <QString>
 
 // Minimal ISO/IEC 18004 Byte-mode QR code encoder (Error Correction Level M,
-// versions 1-10, up to ~213 UTF-8 bytes) with zero external dependencies.
+// versions 1-16, up to ~450 UTF-8 bytes) with zero external dependencies.
 class QrCode {
 public:
     static QImage encode(const QString &text, int scale = 8, int quietZone = 4);

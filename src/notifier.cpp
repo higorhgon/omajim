@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QUrl>
 
 static const char *Service = "org.freedesktop.Notifications";
 static const char *Path = "/org/freedesktop/Notifications";
@@ -28,13 +29,19 @@ Notifier::Notifier(QObject *parent) : QObject(parent) {
                                           SLOT(onActionInvoked(uint, QString)));
 }
 
-void Notifier::notify(const QString &key, const QString &title, const QString &body) {
+void Notifier::notify(const QString &key, const QString &title, const QString &body,
+                      const QString &iconPath) {
     emit notified();
+    const bool hasAvatar = !iconPath.isEmpty() && QFileInfo::exists(iconPath);
+    QVariantMap hints{{QStringLiteral("desktop-entry"), QStringLiteral("omajim")}};
+    if (hasAvatar)
+        hints.insert(QStringLiteral("image-path"), QUrl::fromLocalFile(iconPath).toString());
     // A new message from the same person replaces their last notification
     // instead of stacking up.
     QDBusMessage call = QDBusMessage::createMethodCall(Service, Path, Service, "Notify");
-    call << QStringLiteral("Omajim") << m_ids.value(key, 0u) << appIcon() << title << body
-         << QStringList{"default", tr("Open")} << QVariantMap{{"desktop-entry", "omajim"}} << -1;
+    call << QStringLiteral("Omajim") << m_ids.value(key, 0u)
+         << (hasAvatar ? iconPath : appIcon()) << title << body
+         << QStringList{"default", tr("Open")} << hints << -1;
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, key](QDBusPendingCallWatcher *watcher) {
         QDBusPendingReply<uint> reply = *watcher;

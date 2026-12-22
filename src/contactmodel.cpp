@@ -183,6 +183,27 @@ void ContactModel::setShowOffline(bool show) {
     rebuild();
 }
 
+void ContactModel::setWhatsAppMode(bool on) {
+    if (on == m_whatsAppMode)
+        return;
+    m_whatsAppMode = on;
+    rebuild();
+}
+
+void ContactModel::beginBatch() {
+    ++m_batchDepth;
+}
+
+void ContactModel::endBatch() {
+    if (m_batchDepth <= 0)
+        return;
+    --m_batchDepth;
+    if (m_batchDepth == 0 && m_batchDirty) {
+        m_batchDirty = false;
+        rebuild();
+    }
+}
+
 void ContactModel::setSeen(const QString &jid, const QDateTime &seen) {
     auto it = m_contacts.find(jid);
     if (it == m_contacts.end() || !seen.isValid() || (it->seen.isValid() && it->seen >= seen))
@@ -340,6 +361,10 @@ int ContactModel::fuzzyScore(const QString &needle, const QString &haystack) {
 }
 
 void ContactModel::rebuild() {
+    if (m_batchDepth > 0) {
+        m_batchDirty = true;
+        return;
+    }
     const QStringList rows = ordered(m_filter, m_browsing);
     if (rows == m_rows) {
         for (const QString &jid : rows)
@@ -371,6 +396,7 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
         QString section;
         QDateTime lastActivity;
         bool online = false;
+        bool named = false;
         int score = 0;
     };
     QList<Entry> entries;
@@ -387,15 +413,38 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
         const QString sortName = contact.alias.isEmpty() ? displayName(contact.jid, contact.name) : contact.alias;
 #endif
         if (needle.isEmpty()) {
+            if (browsing && m_whatsAppMode) {
+                if (contact.isRoom
+                    || contact.jid.endsWith(QLatin1String("@lid"))
+                    || contact.jid.endsWith(QLatin1String("@broadcast"))
+                    || contact.jid.endsWith(QLatin1String("@newsletter"))
+                    || contact.jid == QLatin1String("0@s.whatsapp.net"))
+                    continue;
+                const QString shown = contact.alias.isEmpty() ? contact.name.trimmed() : contact.alias;
+                bool hasLetter = false;
+                for (const QChar c : shown) {
+                    if (c.isLetter()) {
+                        hasLetter = true;
+                        break;
+                    }
+                }
+                entries.push_back({contact.jid, sortName, {}, contact.lastActivity, false, hasLetter, 0});
+                continue;
+            }
             const bool hiddenOffline = !m_showOffline && !contact.isRoom && contact.presence == "offline";
             if (browsing ? !hiddenOffline : contact.open) {
                 QString sec;
                 if (browsing)
                     sec = contact.isRoom ? QStringLiteral("0") : contact.groups.isEmpty() ? QStringLiteral("2") : "1" + contact.groups.first();
-                entries.push_back({contact.jid, sortName, sec, contact.lastActivity, contact.presence != "offline", 0});
+                entries.push_back({contact.jid, sortName, sec, contact.lastActivity, contact.presence != "offline", false, 0});
             }
             continue;
         }
+        if (m_whatsAppMode && (contact.jid.endsWith(QLatin1String("@lid"))
+                               || contact.jid.endsWith(QLatin1String("@broadcast"))
+                               || contact.jid.endsWith(QLatin1String("@newsletter"))
+                               || contact.jid == QLatin1String("0@s.whatsapp.net")))
+            continue;
         int score = std::max(fuzzyScorePreFolded(foldedNeedle, contact.foldedShown),
                              fuzzyScorePreFolded(foldedNeedle, contact.foldedJid));
         if (!contact.alias.isEmpty())
@@ -404,7 +453,7 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
         for (const QString &group : contact.foldedGroups)
             score = std::max(score, fuzzyScorePreFolded(foldedNeedle, group) - 5);
         if (score >= 0)
-            entries.push_back({contact.jid, sortName, {}, contact.lastActivity, contact.presence != "offline", score});
+            entries.push_back({contact.jid, sortName, {}, contact.lastActivity, contact.presence != "offline", false, score});
     }
 
 #ifdef Q_OS_ANDROID
@@ -425,7 +474,10 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
     if (needle.isEmpty() && browsing) {
         // The whole roster in sections: rooms, the groups in order, then
         // people without one; within each, who's around first.
+        // In WhatsApp mode, named contacts come first (A–Z), then unnamed numbers.
         std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+            if (m_whatsAppMode && a.named != b.named)
+                return a.named;
             const int bySection = cmpText(a.section, b.section);
             if (bySection != 0)
                 return bySection < 0;

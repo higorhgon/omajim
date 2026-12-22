@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "loginlink.h"
+#include "whatsappclient.h"
 
 #include <QCollator>
 #include <QDnsLookup>
@@ -30,6 +31,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QSslConfiguration>
 #include <QStandardPaths>
 #include <QUrl>
@@ -242,6 +244,7 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     m_contacts.setBrowsing(m_settings.value("ui/showAllContacts", false).toBool());
     // Off at first, as Pidgin's Show Offline Buddies.
     m_contacts.setShowOffline(m_settings.value("ui/showOffline", false).toBool());
+    m_messages.setSenderFormatter([this](const QString &s) { return senderDisplayName(s); });
     connect(&m_contacts, &ContactModel::showOfflineChanged, this,
             [this] { m_settings.setValue("ui/showOffline", m_contacts.showOffline()); });
     m_sidebarCollapsed = m_settings.value("ui/sidebarCollapsed", false).toBool();
@@ -655,6 +658,8 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
 
 Backend::~Backend() {
     saveDrafts();
+    if (m_wa)
+        m_wa->stop();
     // Leave cleanly so the server sends "offline" to contacts right away.
     if (m_client->isConnected())
         m_client->disconnectFromServer();
@@ -662,7 +667,16 @@ Backend::~Backend() {
 
 void Backend::start() {
     adoptGajim();
-    if (m_jid.isEmpty() || !m_secrets)
+    if (m_jid.isEmpty())
+        return;
+    if (isWhatsApp()) {
+        openHistory();
+        setSignedIn(true);
+        if (m_enabled)
+            connectToServer();
+        return;
+    }
+    if (!m_secrets)
         return;
     // Without a saved password: asked for in the window; an account that's
     // off just shows its conversations.
@@ -848,6 +862,13 @@ void Backend::setTextSmileys(bool on) {
 }
 
 QString Backend::connectionState() const {
+    if (isWhatsApp()) {
+        if (m_waState == QLatin1String("connected"))
+            return QStringLiteral("online");
+        if (m_waState == QLatin1String("connecting") || m_waState == QLatin1String("starting"))
+            return QStringLiteral("connecting");
+        return QStringLiteral("offline");
+    }
     switch (m_client->state()) {
     case QXmppClient::ConnectedState: return "online";
     case QXmppClient::ConnectingState: return "connecting";
@@ -868,6 +889,8 @@ QString Backend::currentChatName() const {
 }
 
 QString Backend::currentChatPresence() const {
+    if (isWhatsApp() && m_rooms.contains(m_currentChat))
+        return m_waState == QLatin1String("connected") ? QStringLiteral("online") : QStringLiteral("offline");
     return m_contacts.contains(m_currentChat) ? m_contacts.contact(m_currentChat).presence : QString("offline");
 }
 
@@ -1002,11 +1025,22 @@ void Backend::signIn(const QString &jid, const QString &password, const QString 
 }
 
 void Backend::signOut() {
-    if (m_secrets)
+    if (isWhatsApp()) {
+        if (m_wa)
+            m_wa->logout();
+        const QString waDir = whatsAppDataDir();
+        if (!waDir.isEmpty()) {
+            QDir dir(waDir);
+            dir.removeRecursively();
+        }
+        m_settings.remove("protocols/" + m_jid);
+        m_settings.remove("waDir/" + m_jid);
+    } else if (m_secrets) {
         m_secrets->clear(m_jid, [this](const QString &error) {
             if (!error.isEmpty())
                 setError(error);
         });
+    }
     leaveAccount();
     setSignedIn(false);
     // The account leaves the list; the window goes on with another.
@@ -1019,6 +1053,21 @@ void Backend::signOut() {
 
 void Backend::leaveAccount() {
     // Leave cleanly, so contacts see us offline right away.
+    if (m_wa) {
+        m_wa->stop();
+        m_wa.reset();
+    }
+    m_waState.clear();
+    m_waQr.clear();
+    m_waPairCode.clear();
+    m_waPendingSends.clear();
+    m_waDownloads.clear();
+    m_waGroupParticipants.clear();
+    m_waUnreadIds.clear();
+    m_waLidToPn.clear();
+    m_waAvatarRequested.clear();
+    m_waContactQueue.clear();
+    m_waHistoryQueue.clear();
     m_client->disconnectFromServer();
     m_password.clear();
     m_contacts.clear();
@@ -1054,6 +1103,15 @@ void Backend::setAccount(const QString &jid) {
     if (m_signedIn)
         return;
     m_jid = normalizedJid(jid);
+    const QString savedProto = m_jid.isEmpty()
+        ? QStringLiteral("xmpp")
+        : m_settings.value("protocols/" + m_jid).toString();
+    const bool looksWhatsApp = savedProto == QLatin1String("whatsapp")
+        || m_jid.endsWith(QLatin1String("@s.whatsapp.net"))
+        || m_jid.endsWith(QLatin1String("@lid"))
+        || (!m_jid.isEmpty() && !m_settings.value("waDir/" + m_jid).toString().isEmpty());
+    m_protocol = looksWhatsApp ? QStringLiteral("whatsapp") : QStringLiteral("xmpp");
+    m_contacts.setWhatsAppMode(isWhatsApp());
     m_enabled = !m_settings.value("disabled/" + m_jid).toBool();
 }
 
@@ -1063,6 +1121,17 @@ void Backend::setEnabled(bool enabled) {
     m_enabled = enabled;
     m_settings.setValue("disabled/" + m_jid, !enabled);
     emit enabledChanged();
+    if (isWhatsApp()) {
+        if (!enabled) {
+            if (m_wa)
+                m_wa->stop();
+            m_waState = QStringLiteral("disconnected");
+            emit connectionStateChanged();
+        } else if (m_signedIn) {
+            connectToServer();
+        }
+        return;
+    }
     if (!enabled) {
         m_client->disconnectFromServer();
         // A password not kept doesn't outlast the account being off.
@@ -1110,8 +1179,10 @@ void Backend::setHost(const QString &host) {
 }
 
 void Backend::notify(const QString &key, const QString &title, const QString &body) {
-    if (m_notifier)
-        m_notifier->notify(m_jid + "\n" + key, title, body);
+    if (m_notifier) {
+        const QString avatar = m_avatars ? m_avatars->pathFor(key) : QString();
+        m_notifier->notify(m_jid + "\n" + key, title, body, avatar);
+    }
 }
 
 void Backend::pickFile(const QString &method, const QString &title) {
@@ -1179,6 +1250,19 @@ void Backend::applyStatus(const QString &status, const QString &message, bool re
         }
         emit statusChanged();
     }
+    if (isWhatsApp()) {
+        if (status == QLatin1String("offline")) {
+            if (m_wa)
+                m_wa->stop();
+            m_waState = QStringLiteral("disconnected");
+            emit connectionStateChanged();
+        } else if (m_wa && m_waState == QLatin1String("connected")) {
+            m_wa->setPresence(status == QLatin1String("online") || status == QLatin1String("chat"));
+        } else if (m_signedIn && m_enabled) {
+            connectToServer();
+        }
+        return;
+    }
     if (status == "offline") {
         m_client->disconnectFromServer();
     } else if (m_client->isConnected()) {
@@ -1221,6 +1305,13 @@ QList<QSslCertificate> Backend::trustedCertificates() const {
 }
 
 void Backend::connectToServer() {
+    if (isWhatsApp()) {
+        if (m_jid.isEmpty() || m_status == "offline" || !m_enabled)
+            return;
+        ensureWhatsAppClient();
+        m_wa->start(whatsAppDataDir());
+        return;
+    }
     if (m_jid.isEmpty() || m_password.isEmpty() || m_status == "offline" || m_resolving || !m_enabled)
         return;
     const QString server = host();
@@ -1317,7 +1408,29 @@ void Backend::openHistory() {
     m_knownContacts.clear();
     for (const RosterRow &row : cached) {
         m_knownContacts.insert(row.jid);
-        m_contacts.upsert(row.jid, row.name);
+        // Drop any stale masked phone placeholders like "+55∙∙∙∙∙∙∙∙17" saved by earlier builds.
+        QString rowName = row.name;
+        if (isWhatsApp() && !rowName.isEmpty()) {
+            bool hasLetter = false;
+            for (const QChar c : rowName) {
+                if (c.isLetter()) {
+                    hasLetter = true;
+                    break;
+                }
+            }
+            if (!hasLetter && (rowName.startsWith(QLatin1Char('+'))
+                               || rowName.contains(QChar(0x00B7))
+                               || rowName.contains(QChar(0x2022))
+                               || rowName.contains(QChar(0x2027))
+                               || rowName.contains(QChar(0x2219))))
+                rowName.clear();
+        }
+        if (isWhatsApp() && row.jid.endsWith(QLatin1String("@g.us"))) {
+            m_rooms[row.jid].name = rowName;
+            m_contacts.upsertRoom(row.jid, rowName);
+        } else {
+            m_contacts.upsert(row.jid, rowName);
+        }
         m_contacts.setGroups(row.jid, row.groups);
         m_contacts.setAvatar(row.jid, m_avatars->pathFor(row.jid));
         loadSeen(row.jid);
@@ -1344,10 +1457,21 @@ void Backend::openHistory() {
     }
 
     const QStringList open = m_history.openChats();
-    for (const QString &jid : open)
+    for (const QString &jid : open) {
+        if (isWhatsApp() && (m_history.lastLine(jid).id == 0
+                             || jid.endsWith(QLatin1String("@broadcast"))
+                             || jid.endsWith(QLatin1String("@newsletter")))) {
+            m_history.setChatOpen(jid, false);
+            continue;
+        }
         openConversation(jid);
+    }
     const auto unread = m_history.unreadCounts();
     for (auto it = unread.cbegin(); it != unread.cend(); ++it) {
+        if (isWhatsApp() && m_history.lastLine(it.key()).id == 0) {
+            m_history.setUnread(it.key(), 0);
+            continue;
+        }
         if (!m_contacts.isOpen(it.key()))
             openConversation(it.key());
         m_contacts.setUnread(it.key(), it.value());
@@ -1581,6 +1705,15 @@ void Backend::fetchAvatar(const QString &jid) {
     if (m_fetchingAvatars.contains(jid))
         return;
     m_fetchingAvatars.insert(jid);
+    if (isWhatsApp()) {
+        if (!m_wa || m_waState != QLatin1String("connected")) {
+            m_fetchingAvatars.remove(jid);
+            return;
+        }
+        const QString tmp = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/avatars/_tmp_" + Files::safeFileName(jid) + ".jpg");
+        m_wa->fetchAvatar(jid, tmp);
+        return;
+    }
     const QString account = m_jid;
     m_vcards->fetchVCard(jid).then(this, [this, jid, account](QXmppVCardManager::VCardIqResult &&result) {
         m_fetchingAvatars.remove(jid);
@@ -2037,10 +2170,16 @@ void Backend::openChat(const QString &jid) {
     if (m_windowActive)
         clearUnread(bare);
     markRead(bare);
-    if (m_rooms.contains(bare))
-        enterRoom(bare);
-    else if (currentChatPresence() == "offline" && !m_lastSeen.contains(bare))
+    if (m_rooms.contains(bare)) {
+        if (isWhatsApp()) {
+            if (m_wa && m_waState == QLatin1String("connected"))
+                m_wa->fetchGroupInfo(bare);
+        } else {
+            enterRoom(bare);
+        }
+    } else if (!isWhatsApp() && currentChatPresence() == "offline" && !m_lastSeen.contains(bare)) {
         requestLastActivity(bare);
+    }
     emit currentChatChanged();
     emit typingChanged();
     emit participantsChanged();
@@ -2114,6 +2253,11 @@ bool Backend::sendMessage(const QString &text, const QString &xhtml) {
     const QString body = text.trimmed();
     if (body.isEmpty() || m_currentChat.isEmpty())
         return false;
+    if (isWhatsApp()) {
+        if (editing())
+            return sendCorrection(body, xhtml);
+        return sendWhatsAppMessage(body);
+    }
     // A correction or a room needs the connection; a message to someone
     // waits for it.
     const bool connected = m_client->isAuthenticated();
@@ -2273,6 +2417,15 @@ void Backend::clearUnread(const QString &peer) {
 }
 
 void Backend::markRead(const QString &peer) {
+    if (isWhatsApp()) {
+        if (peer != m_currentChat || !m_windowActive || !m_wa || m_waState != QLatin1String("connected"))
+            return;
+        const QStringList ids = m_waUnreadIds.take(peer);
+        if (ids.isEmpty() || !sendReadMarkers())
+            return;
+        m_wa->markRead(peer, ids);
+        return;
+    }
     // Seen: the conversation on screen, the window in front.
     if (peer != m_currentChat || !m_windowActive || !m_client->isAuthenticated())
         return;
@@ -2315,6 +2468,12 @@ void Backend::setComposing(bool composing) {
 
 void Backend::sendChatState(int state) {
     m_sentState = state;
+    if (isWhatsApp()) {
+        if (m_currentChat.isEmpty() || !m_wa || m_waState != QLatin1String("connected"))
+            return;
+        m_wa->sendTyping(m_currentChat, state == QXmppMessage::Composing);
+        return;
+    }
     if (m_currentChat.isEmpty() || !m_chatStatePeers.contains(m_currentChat) || !m_client->isAuthenticated())
         return;
     QXmppMessage message({}, m_currentChat);
@@ -2324,6 +2483,8 @@ void Backend::sendChatState(int state) {
 }
 
 bool Backend::serverUploadAvailable() const {
+    if (isWhatsApp())
+        return m_waState == QLatin1String("connected");
     return m_uploads->support() == QXmppHttpUploadManager::Support::Supported;
 }
 
@@ -2340,6 +2501,10 @@ void Backend::sendFile(const QString &path, const QString &method) {
     const QFileInfo info(path.startsWith("file:") ? QUrl(path).toLocalFile() : path);
     if (!info.isFile() || !info.isReadable()) {
         setError(tr("%1 can't be read.").arg(path));
+        return;
+    }
+    if (isWhatsApp()) {
+        sendWhatsAppFile(info);
         return;
     }
     if (method == "direct")
@@ -2505,6 +2670,10 @@ QString Backend::downloadDirectory() const {
 }
 
 void Backend::downloadFile(qint64 messageId) {
+    if (isWhatsApp()) {
+        downloadWhatsAppFile(messageId);
+        return;
+    }
     if (m_downloads.contains(messageId))
         return;
     const QString url = m_messages.url(messageId);
@@ -2745,6 +2914,17 @@ QString Backend::roomNickname(const QString &jid) const {
 }
 
 QStringList Backend::currentRoomParticipants() const {
+    if (isWhatsApp()) {
+        QStringList names;
+        const QStringList jids = m_waGroupParticipants.value(m_currentChat);
+        names.reserve(jids.size());
+        for (const QString &j : jids)
+            names << (j == m_jid && !m_ownNickname.isEmpty() ? m_ownNickname : m_contacts.nameOf(j));
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(names.begin(), names.end(), [&](const QString &a, const QString &b) { return collator.compare(a, b) < 0; });
+        return names;
+    }
     QStringList names;
     if (!m_rooms.contains(m_currentChat))
         return names;
@@ -3065,6 +3245,26 @@ bool Backend::createRoom(const QVariantMap &settings) {
 
 QVariantList Backend::roomParticipants() const {
     QVariantList list;
+    if (isWhatsApp()) {
+        if (!m_rooms.contains(m_currentChat))
+            return list;
+        const QStringList jids = m_waGroupParticipants.value(m_currentChat);
+        for (const QString &j : jids) {
+            const bool isSelf = (j == m_jid);
+            const QString nick = isSelf && !m_ownNickname.isEmpty() ? m_ownNickname : m_contacts.nameOf(j);
+            list << QVariantMap{{"nickname", nick},
+                                {"jid", j},
+                                {"role", QString()},
+                                {"affiliation", QString()},
+                                {"self", isSelf}};
+        }
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(list.begin(), list.end(), [&](const QVariant &a, const QVariant &b) {
+            return collator.compare(a.toMap().value("nickname").toString(), b.toMap().value("nickname").toString()) < 0;
+        });
+        return list;
+    }
     auto room = m_muc->findRoom(m_currentChat);
     if (!m_rooms.contains(m_currentChat) || !room || !room->joined().value())
         return list;
@@ -3325,6 +3525,17 @@ bool Backend::sendCorrection(const QString &body, const QString &xhtml) {
         return false;
     if (body == original.body && xhtml == original.xhtml)
         return true;
+
+    if (isWhatsApp()) {
+        if (!m_wa || m_waState != QLatin1String("connected")) {
+            setError(tr("You're offline, so the correction wasn't sent."));
+            return false;
+        }
+        m_wa->editText(m_currentChat, original.xmppId, body);
+        m_history.applyCorrection(original.id, body, original.xmppId, xhtml);
+        m_messages.applyCorrection(original.id, body, xhtml);
+        return true;
+    }
 
     QXmppMessage message({}, m_currentChat, body);
     if (!xhtml.isEmpty())
@@ -3594,8 +3805,96 @@ QString Backend::previewPath(const QString &url) const {
     return QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + "." + suffix);
 }
 
+static QImage blurThumbnail(const QImage &src) {
+    if (src.isNull())
+        return {};
+    QImage img = src.scaledToWidth(160, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    const int w = img.width(), h = img.height();
+    const int radius = 6;
+    QImage tmp(w, h, QImage::Format_RGB32);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < h; ++y) {
+            const QRgb *in = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            QRgb *out = reinterpret_cast<QRgb *>(tmp.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int k = -radius; k <= radius; ++k) {
+                    const int xx = std::clamp(x + k, 0, w - 1);
+                    r += qRed(in[xx]);
+                    g += qGreen(in[xx]);
+                    b += qBlue(in[xx]);
+                    ++n;
+                }
+                out[x] = qRgb(r / n, g / n, b / n);
+            }
+        }
+        for (int y = 0; y < h; ++y) {
+            QRgb *out = reinterpret_cast<QRgb *>(img.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int k = -radius; k <= radius; ++k) {
+                    const int yy = std::clamp(y + k, 0, h - 1);
+                    const QRgb p = reinterpret_cast<const QRgb *>(tmp.constScanLine(yy))[x];
+                    r += qRed(p);
+                    g += qGreen(p);
+                    b += qBlue(p);
+                    ++n;
+                }
+                out[x] = qRgb(r / n, g / n, b / n);
+            }
+        }
+    }
+    return img;
+}
+
 void Backend::ensurePreview(const HistoryEntry &entry) {
-    if (entry.kind != "file" || !TextFormat::isImageName(entry.body))
+    if (entry.kind != "file")
+        return;
+    if (entry.url.startsWith(QLatin1String("wa-media:"))) {
+        const QString mediaJson = entry.url.mid(9);
+        const QJsonObject obj = QJsonDocument::fromJson(mediaJson.toUtf8()).object();
+        const QString kind = obj.value(QStringLiteral("kind")).toString();
+        const bool isImg = kind == QLatin1String("image") || kind == QLatin1String("sticker")
+                           || TextFormat::isImageName(entry.filePath);
+        if (isImg && !entry.filePath.isEmpty() && entry.state == "done" && QFileInfo::exists(entry.filePath)) {
+            showPreview(entry.id, entry.filePath);
+            return;
+        }
+        const QString hash = QString::fromLatin1(
+            QCryptographicHash::hash(entry.url.toUtf8(), QCryptographicHash::Sha1).toHex());
+        const QString ext = kind == QLatin1String("sticker") ? QStringLiteral(".png") : QStringLiteral(".jpg");
+        const QString path = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + ext);
+        if (QFileInfo::exists(path)) {
+            showPreview(entry.id, path);
+            return;
+        }
+        const QString thumbB64 = obj.value(QStringLiteral("thumbnail")).toString();
+        if (!thumbB64.isEmpty()) {
+            if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+                return;
+            const QByteArray raw = QByteArray::fromBase64(thumbB64.toLatin1());
+            QImage thumb;
+            if (!thumb.loadFromData(raw))
+                return;
+            const QImage blurred = blurThumbnail(thumb);
+            if (!blurred.isNull() && blurred.save(path, "JPEG", 82))
+                showPreview(entry.id, path);
+            return;
+        }
+        // No inline jpeg_thumbnail (common for HistorySync, albums, business bots, and stickers):
+        // fetch the encrypted image into a temporary file, blur it into previews/, and discard the raw file.
+        if ((kind == QLatin1String("image") || kind == QLatin1String("sticker"))
+            && m_wa && m_waState == QLatin1String("connected")
+            && !entry.xmppId.isEmpty()
+            && entry.fileSize <= 5 * 1024 * 1024
+            && !m_waPreviewFetching.contains(entry.xmppId)) {
+            const QString tmp = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/_raw_" + hash);
+            m_waPreviewFetching.insert(entry.xmppId, entry.id);
+            m_wa->fetchPreview(entry.xmppId, entry.peer, mediaJson, tmp);
+        }
+        return;
+    }
+    if (!TextFormat::isImageName(entry.body))
         return;
     if (!entry.filePath.isEmpty() && entry.state == "done" && QFileInfo::exists(entry.filePath)) {
         showPreview(entry.id, entry.filePath);
@@ -3723,17 +4022,23 @@ void Backend::adoptGajim() {
 }
 
 QString Backend::previewOf(const HistoryEntry &entry) const {
-    const QString text = entry.kind == "file" ? tr("File: %1").arg(entry.body) : entry.body.simplified();
+    const QString text = entry.kind == "file" ? tr("File: %1").arg(entry.body.simplified()) : entry.body.simplified();
     // In a room, who said it.
-    return !entry.outgoing && !entry.sender.isEmpty() ? QStringLiteral("%1: %2").arg(entry.sender, text) : text;
+    return !entry.outgoing && !entry.sender.isEmpty()
+        ? QStringLiteral("%1: %2").arg(senderDisplayName(entry.sender), text) : text;
 }
 
 void Backend::openConversation(const QString &jid) {
     m_history.setChatOpen(jid, true);
+    if (m_avatars) {
+        const QString avatar = m_avatars->pathFor(jid);
+        if (!avatar.isEmpty())
+            m_contacts.setAvatar(jid, avatar);
+    }
     const HistoryEntry last = m_history.lastLine(jid);
     if (last.id != 0)
         m_contacts.setActivity(jid, last.stamp, previewOf(last), last.outgoing);
-    else
+    else if (!isWhatsApp())
         m_contacts.setActivity(jid, QDateTime::currentDateTimeUtc(), {}, false);
 }
 
@@ -3797,10 +4102,39 @@ static QString transcriptLine(const HistoryEntry &entry, const QString &who, con
 
 // Who wrote a line: our account's name, our nickname in a room, the
 // nickname of whoever wrote in one, or the contact's name.
+QString Backend::senderDisplayName(const QString &sender) const {
+    if (sender.isEmpty())
+        return {};
+    if (sender.contains(QLatin1Char('@'))) {
+        QString resolved = sender;
+        if (m_waLidToPn.contains(resolved))
+            resolved = m_waLidToPn.value(resolved);
+        if (resolved == m_jid)
+            return !m_ownNickname.isEmpty() ? m_ownNickname : tr("You");
+        if (m_contacts.contains(resolved) && !m_contacts.contact(resolved).name.isEmpty())
+            return m_contacts.nameOf(resolved);
+        // Check Brazilian 8/9-digit sibling if the exact JID has no saved name.
+        if (resolved.endsWith(QLatin1String("@s.whatsapp.net"))) {
+            const QString user = resolved.left(resolved.indexOf(QLatin1Char('@')));
+            if (user.startsWith(QLatin1String("55"))) {
+                QString sibling;
+                if (user.size() == 13 && user.at(4) == QLatin1Char('9'))
+                    sibling = user.left(4) + user.mid(5) + QStringLiteral("@s.whatsapp.net");
+                else if (user.size() == 12)
+                    sibling = user.left(4) + QLatin1Char('9') + user.mid(4) + QStringLiteral("@s.whatsapp.net");
+                if (!sibling.isEmpty() && m_contacts.contains(sibling) && !m_contacts.contact(sibling).name.isEmpty())
+                    return m_contacts.nameOf(sibling);
+            }
+        }
+        return m_contacts.nameOf(resolved);
+    }
+    return sender;
+}
+
 QString Backend::authorOf(const HistoryEntry &entry) const {
     if (entry.outgoing)
-        return entry.sender.isEmpty() ? QXmppUtils::jidToUser(m_jid) : entry.sender;
-    return !entry.sender.isEmpty() ? entry.sender : m_contacts.nameOf(entry.peer);
+        return entry.sender.isEmpty() ? QXmppUtils::jidToUser(m_jid) : senderDisplayName(entry.sender);
+    return !entry.sender.isEmpty() ? senderDisplayName(entry.sender) : m_contacts.nameOf(entry.peer);
 }
 
 QString Backend::selectedMessagesText() const {
@@ -3929,7 +4263,7 @@ void Backend::decorate(const HistoryEntry &entry) {
         QVariantMap reply{{"id", entry.replyId}};
         if (original.id != 0) {
             reply.insert("name", original.outgoing ? tr("You")
-                                 : !original.sender.isEmpty() ? original.sender : m_contacts.nameOf(original.peer));
+                                 : !original.sender.isEmpty() ? senderDisplayName(original.sender) : m_contacts.nameOf(original.peer));
             reply.insert("text", original.kind == "file" ? tr("File: %1").arg(original.body) : original.body.simplified());
         } else {
             reply.insert("name", QString());
@@ -3950,7 +4284,7 @@ void Backend::decorate(const HistoryEntry &entry) {
             if (!who.contains(emoji))
                 order << emoji;
             const QString name = reaction.sender == own ? tr("You")
-                               : m_rooms.contains(entry.peer) ? reaction.sender
+                               : m_rooms.contains(entry.peer) ? senderDisplayName(reaction.sender)
                                : m_contacts.nameOf(reaction.sender);
             if (!who[emoji].contains(name))
                 who[emoji] << name;
@@ -4044,6 +4378,30 @@ void Backend::react(qint64 messageId, const QString &emoji, bool toggle) {
     const QString target = targetId(entry);
     if (entry.id == 0 || target.isEmpty())
         return;
+    if (isWhatsApp()) {
+        if (!m_wa || m_waState != QLatin1String("connected")) {
+            setError(tr("You're offline, so the reaction wasn't sent."));
+            return;
+        }
+        const QString own = m_jid;
+        QStringList emojis;
+        for (const Reaction &reaction : m_history.reactions(entry.peer, target))
+            if (reaction.sender == own)
+                emojis = reaction.emojis;
+        QString nextEmoji = emoji;
+        if (emojis.contains(emoji)) {
+            if (!toggle)
+                return;
+            nextEmoji.clear();
+            emojis.clear();
+        } else {
+            emojis = QStringList{emoji};
+        }
+        m_wa->sendReaction(entry.peer, target, entry.outgoing, entry.sender, nextEmoji);
+        m_history.setReaction(entry.peer, target, own, emojis);
+        decorate(entry);
+        return;
+    }
     if (!m_client->isAuthenticated()) {
         setError(tr("You're offline, so the reaction wasn't sent."));
         return;

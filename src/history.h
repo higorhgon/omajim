@@ -111,6 +111,7 @@ public:
     // An uploaded file gets its link, and the id of the message carrying
     // it, once the upload is done.
     void setLink(qint64 id, const QString &url, const QString &xmppId);
+    void setSender(qint64 id, const QString &sender);
     // When the newest line of a conversation was written, or invalid.
     QDateTime lastStamp(const QString &peer) const;
 
@@ -158,6 +159,8 @@ public:
     void upsertRosterRow(const QString &version, const RosterRow &row);
     void removeRosterRow(const QString &version, const QString &jid);
     void clearRoster();
+    // Replaces a raw phone/JID sender in group messages once a contact name is known.
+    void renameSender(const QString &jid, const QString &name);
 
     // A transfer can't continue after the app quits, so anything still
     // offered or running from the last session is marked as failed, and a

@@ -62,6 +62,7 @@ Backend *Accounts::create(const QString &jid) {
     backend->setAccount(jid);
     auto changed = [this] { emit listChanged(); };
     connect(backend, &Backend::signedInChanged, this, changed);
+    connect(backend, &Backend::protocolChanged, this, changed);
     connect(backend, &Backend::enabledChanged, this, changed);
     connect(backend, &Backend::savePasswordChanged, this, changed);
     connect(backend->contacts(), &ContactModel::totalUnreadChanged, this, changed);
@@ -101,6 +102,7 @@ QVariantList Accounts::list() const {
     QVariantList entries;
     for (Backend *backend : m_backends)
         entries << QVariantMap{{"jid", backend->jid()},
+                               {"protocol", backend->protocol()},
                                {"enabled", backend->enabled()},
                                {"signedIn", backend->signedIn()},
                                {"savePassword", backend->savePassword()},

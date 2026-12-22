@@ -15,7 +15,8 @@ class Notifier : public QObject {
 public:
     explicit Notifier(QObject *parent = nullptr);
 
-    void notify(const QString &key, const QString &title, const QString &body);
+    void notify(const QString &key, const QString &title, const QString &body,
+                const QString &iconPath = {});
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     void setTrayIcon(QSystemTrayIcon *icon);
 #endif

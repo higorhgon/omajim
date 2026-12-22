@@ -450,6 +450,37 @@ void History::clearRoster() {
     query.exec("DELETE FROM meta WHERE key = 'roster_version'");
 }
 
+void History::setSender(qint64 id, const QString &sender) {
+    if (!isOpen() || id == 0 || sender.isEmpty())
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("UPDATE messages SET sender = ? WHERE id = ?");
+    query.addBindValue(sender);
+    query.addBindValue(id);
+    query.exec();
+}
+
+void History::renameSender(const QString &jid, const QString &name) {
+    if (!isOpen() || jid.isEmpty() || name.isEmpty())
+        return;
+    const qsizetype at = jid.indexOf(QLatin1Char('@'));
+    const QString user = at > 0 ? jid.left(at) : jid;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("UPDATE messages SET sender = ? WHERE sender = ? OR sender = ?");
+    query.addBindValue(name);
+    query.addBindValue(jid);
+    query.addBindValue(user);
+    query.exec();
+    if (user.size() >= 6) {
+        // Replace formatted phone numbers like "+55 19 98362-2854" matching the exact same digits.
+        QSqlQuery formatted(QSqlDatabase::database(m_connection));
+        formatted.prepare("UPDATE messages SET sender = ? WHERE replace(replace(replace(replace(replace(sender, '+', ''), ' ', ''), '-', ''), '(', ''), ')', '') = ?");
+        formatted.addBindValue(name);
+        formatted.addBindValue(user);
+        formatted.exec();
+    }
+}
+
 bool History::containsExact(const QString &peer, const QDateTime &stamp, const QString &body) const {
     if (!isOpen())
         return false;
