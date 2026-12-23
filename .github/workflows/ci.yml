@@ -15,9 +15,9 @@ jobs:
       - name: Instala as dependências
         run: |
           pacman -Syu --noconfirm --needed \
-            base-devel git rust \
+            base-devel cmake git rust \
             qt6-base qt6-declarative qt6-wayland qt6-imageformats \
-            qxmpp wayland wayland-protocols
+            qxmpp wayland wayland-protocols alsa-lib
 
       - uses: actions/checkout@v4
 

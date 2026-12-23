@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream;
 public final class OmajimFilePicker {
     public static final int REQUEST_CODE = 0x0A11;
     public static final int REQUEST_CODE_STICKERS = 0x0A12;
+    public static final int REQUEST_CODE_MULTIPLE = 0x0A13;
 
     private OmajimFilePicker() {}
 
@@ -33,6 +34,24 @@ public final class OmajimFilePicker {
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
                 activity.startActivityForResult(intent, REQUEST_CODE);
+            } catch (Exception e) {
+                nativeOnFailed(e.getMessage() != null ? e.getMessage() : "Couldn't open file picker.");
+            }
+        });
+        return true;
+    }
+
+    public static boolean openFiles(Activity activity) {
+        if (activity == null) {
+            return false;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.setType("*/*");
+                activity.startActivityForResult(intent, REQUEST_CODE_MULTIPLE);
             } catch (Exception e) {
                 nativeOnFailed(e.getMessage() != null ? e.getMessage() : "Couldn't open file picker.");
             }
@@ -155,6 +174,64 @@ public final class OmajimFilePicker {
             }).start();
             return true;
         }
+        if (requestCode == REQUEST_CODE_MULTIPLE) {
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                nativeOnPickedMultiple("");
+                return true;
+            }
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); ++i) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) {
+                        uris.add(u);
+                    }
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) {
+                nativeOnPickedMultiple("");
+                return true;
+            }
+            new Thread(() -> {
+                try {
+                    File dir = new File(activity.getCacheDir(), "picked");
+                    if (!dir.exists()) {
+                        dir.mkdirs();
+                    }
+                    StringBuilder joined = new StringBuilder();
+                    int idx = 0;
+                    for (Uri uri : uris) {
+                        String name = resolveName(activity, uri);
+                        File outFile = new File(dir, name);
+                        if (outFile.exists() && uris.size() > 1) {
+                            outFile = new File(dir, (++idx) + "_" + name);
+                        }
+                        try (InputStream in = activity.getContentResolver().openInputStream(uri);
+                             FileOutputStream out = new FileOutputStream(outFile)) {
+                            if (in == null) {
+                                continue;
+                            }
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                            }
+                        }
+                        if (joined.length() > 0) {
+                            joined.append('\n');
+                        }
+                        joined.append(outFile.getAbsolutePath());
+                    }
+                    nativeOnPickedMultiple(joined.toString());
+                } catch (Exception e) {
+                    nativeOnFailed(e.getMessage() != null ? e.getMessage() : "Couldn't read the chosen files.");
+                }
+            }).start();
+            return true;
+        }
         if (requestCode != REQUEST_CODE) {
             return false;
         }
@@ -209,6 +286,7 @@ public final class OmajimFilePicker {
     }
 
     private static native void nativeOnPicked(String path);
+    private static native void nativeOnPickedMultiple(String joinedPaths);
     private static native void nativeOnFailed(String error);
     private static native void nativeOnStickersPicked(String joinedPaths);
 }

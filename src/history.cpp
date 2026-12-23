@@ -106,7 +106,7 @@ bool History::open(const QString &path) {
                                " approved INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS chats (peer TEXT PRIMARY KEY, open INTEGER NOT NULL,"
-                               " unread INTEGER NOT NULL DEFAULT 0)") &&
+                               " unread INTEGER NOT NULL DEFAULT 0, muted INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS aliases (jid TEXT PRIMARY KEY, alias TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS drafts (peer TEXT PRIMARY KEY, runs TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS reactions (peer TEXT NOT NULL, message_id TEXT NOT NULL,"
@@ -146,6 +146,12 @@ bool History::open(const QString &path) {
         chatColumns << query.value(1).toString();
     if (!chatColumns.contains("unread") &&
         !query.exec("ALTER TABLE chats ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")) {
+        m_error = query.lastError().text();
+        db.close();
+        return false;
+    }
+    if (!chatColumns.contains("muted") &&
+        !query.exec("ALTER TABLE chats ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")) {
         m_error = query.lastError().text();
         db.close();
         return false;
@@ -563,6 +569,28 @@ void History::setUnread(const QString &peer, int count) {
         query.addBindValue(peer);
         query.addBindValue(value);
     }
+    query.exec();
+}
+
+QSet<QString> History::mutedChats() const {
+    QSet<QString> muted;
+    if (!isOpen())
+        return muted;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    if (query.exec("SELECT peer FROM chats WHERE muted != 0"))
+        while (query.next())
+            muted.insert(query.value(0).toString());
+    return muted;
+}
+
+void History::setMuted(const QString &peer, bool muted) {
+    if (!isOpen() || peer.isEmpty())
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("INSERT INTO chats (peer, open, muted) VALUES (?, 0, ?)"
+                  " ON CONFLICT(peer) DO UPDATE SET muted = excluded.muted");
+    query.addBindValue(peer);
+    query.addBindValue(muted ? 1 : 0);
     query.exec();
 }
 

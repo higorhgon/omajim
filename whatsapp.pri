@@ -15,15 +15,15 @@
     PRE_TARGETDEPS += $$WA_LIB_DIR/libomajim_wa.a
 
     linux:!android {
-        LIBS += -lpthread -ldl -lm
+        LIBS += -lasound -lpthread -ldl -lm
     }
     macx {
-        LIBS += -framework Security -framework CoreFoundation -framework SystemConfiguration
+        LIBS += -framework Security -framework CoreFoundation -framework SystemConfiguration -framework AudioUnit -framework CoreAudio
     }
     win32 {
-        LIBS += -lws2_32 -luserenv -lbcrypt -lntdll -lcrypt32 -lsecur32 -ladvapi32
+        LIBS += -lws2_32 -luserenv -lbcrypt -lntdll -lcrypt32 -lsecur32 -ladvapi32 -ldsound -lole32
     }
     android {
-        LIBS += -llog -ldl -lm
+        LIBS += -laaudio -llog -ldl -lm
     }
 }

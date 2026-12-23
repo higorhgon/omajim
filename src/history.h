@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QHash>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -127,6 +128,9 @@ public:
     // Unread message counts per conversation, kept across restarts.
     QHash<QString, int> unreadCounts() const;
     void setUnread(const QString &peer, int count);
+    // Conversations muted on WhatsApp (excluded from unread totals & alerts).
+    QSet<QString> mutedChats() const;
+    void setMuted(const QString &peer, bool muted);
     // The newest line of a conversation; id 0 when there's none.
     HistoryEntry lastLine(const QString &peer) const;
     // The text lines of a conversation that contain a search, oldest first,

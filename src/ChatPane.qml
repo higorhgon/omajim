@@ -644,7 +644,7 @@ Rectangle {
                 flat: true
                 implicitHeight: 32
                 text: qsTr("%n people", "", backend.currentRoomParticipants.length)
-                onClicked: participantsPopup.open()
+                onClicked: participantsPopup.toggle()
 
                 RoomPanel {
                     id: participantsPopup
@@ -1818,7 +1818,9 @@ Rectangle {
         enabled: backend.currentChat !== ""
         onDropped: drop => {
             if (drop.hasUrls) {
-                backend.sendFile(drop.urls[0], backend.serverUploadAvailable || backend.currentChatIsRoom ? "server" : "direct")
+                const method = backend.serverUploadAvailable || backend.currentChatIsRoom ? "server" : "direct"
+                for (let i = 0; i < drop.urls.length; ++i)
+                    backend.sendFile(drop.urls[i], method)
                 drop.accept()
             }
         }

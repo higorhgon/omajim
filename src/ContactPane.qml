@@ -669,6 +669,7 @@ Rectangle {
                 required property string presence
                 required property string statusText
                 required property int unread
+                required property bool muted
                 required property string avatar
                 required property bool isRoom
                 required property var lastActivity
@@ -832,12 +833,12 @@ Rectangle {
                         implicitWidth: Math.max(20, unreadLabel.implicitWidth + 10)
                         implicitHeight: 20
                         radius: 10
-                        color: pane.ui.accent
+                        color: row.muted ? Qt.alpha(pane.ui.muted, 0.35) : pane.ui.accent
                         Label {
                             id: unreadLabel
                             anchors.centerIn: parent
                             text: translator.language, row.unread.toLocaleString(Qt.locale(), 'f', 0)
-                            color: pane.ui.accentText
+                            color: row.muted ? pane.ui.foreground : pane.ui.accentText
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
@@ -924,6 +925,7 @@ Rectangle {
                 required property string name
                 required property string presence
                 required property int unread
+                required property bool muted
                 required property string avatar
                 required property bool isRoom
                 readonly property bool selected: jid === backend.currentChat
@@ -960,7 +962,7 @@ Rectangle {
                 }
                 // New lines waiting, over the picture's corner.
                 Rectangle {
-                    visible: railItem.unread > 0
+                    visible: railItem.unread > 0 && !railItem.muted
                     x: parent.width / 2 + 8
                     y: 2
                     implicitWidth: Math.max(18, railUnread.implicitWidth + 8)

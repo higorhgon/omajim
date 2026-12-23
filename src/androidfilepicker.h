@@ -10,7 +10,9 @@ public:
     ~AndroidFilePicker() override;
 
     void openFile(const QString &title) override;
+    void openFiles(const QString &title) override;
 
     static void deliverPicked(const QString &path);
+    static void deliverPickedMultiple(const QStringList &paths);
     static void deliverFailed(const QString &error);
 };

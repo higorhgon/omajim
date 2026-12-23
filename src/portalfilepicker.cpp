@@ -13,11 +13,19 @@ static const char *Path = "/org/freedesktop/portal/desktop";
 
 void PortalFilePicker::openFile(const QString &title) {
     m_saving = false;
+    m_multiple = false;
     request("OpenFile", title, {{"multiple", false}});
+}
+
+void PortalFilePicker::openFiles(const QString &title) {
+    m_saving = false;
+    m_multiple = true;
+    request("OpenFile", title, {{"multiple", true}});
 }
 
 void PortalFilePicker::saveFile(const QString &title, const QString &suggestedName) {
     m_saving = true;
+    m_multiple = false;
     request("SaveFile", title, {{"current_name", suggestedName}});
 }
 
@@ -57,6 +65,8 @@ void PortalFilePicker::onResponse(uint response, const QVariantMap &results) {
     if (response == 1) {
         if (m_saving)
             emit savePicked({});
+        else if (m_multiple)
+            emit pickedMultiple({});
         else
             emit picked({});
         return;
@@ -66,9 +76,18 @@ void PortalFilePicker::onResponse(uint response, const QVariantMap &results) {
         emit failed(tr("The file chooser couldn't hand over the file."));
         return;
     }
-    const QString path = QUrl(uris.first()).toLocalFile();
-    if (m_saving)
-        emit savePicked(path);
-    else
-        emit picked(path);
+    if (m_saving) {
+        emit savePicked(QUrl(uris.first()).toLocalFile());
+    } else if (m_multiple) {
+        QStringList paths;
+        paths.reserve(uris.size());
+        for (const QString &uri : uris) {
+            const QString local = QUrl(uri).toLocalFile();
+            if (!local.isEmpty())
+                paths << local;
+        }
+        emit pickedMultiple(paths);
+    } else {
+        emit picked(QUrl(uris.first()).toLocalFile());
+    }
 }

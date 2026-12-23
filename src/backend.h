@@ -63,6 +63,12 @@ class Backend : public QObject {
     Q_PROPERTY(QString pairingQr READ pairingQr NOTIFY pairingChanged)
     Q_PROPERTY(QString pairingCode READ pairingCode NOTIFY pairingChanged)
     Q_PROPERTY(QString pairingStatus READ pairingStatus NOTIFY pairingChanged)
+    Q_PROPERTY(QString playingVoiceId READ playingVoiceId NOTIFY voicePlaybackChanged)
+    Q_PROPERTY(QString playingVoiceState READ playingVoiceState NOTIFY voicePlaybackChanged)
+    Q_PROPERTY(qint64 playingVoicePosition READ playingVoicePosition NOTIFY voicePlaybackChanged)
+    Q_PROPERTY(qint64 playingVoiceDuration READ playingVoiceDuration NOTIFY voicePlaybackChanged)
+    Q_PROPERTY(double voiceSpeed READ voiceSpeed NOTIFY voicePlaybackChanged)
+    Q_PROPERTY(int voiceRevision READ voiceRevision NOTIFY voiceRevisionChanged)
     Q_PROPERTY(QString host READ host NOTIFY signedInChanged)
     Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
     Q_PROPERTY(bool savePassword READ savePassword WRITE setSavePassword NOTIFY savePasswordChanged)
@@ -140,6 +146,12 @@ public:
     QString pairingQr() const { return m_waQr; }
     QString pairingCode() const { return m_waPairCode; }
     QString pairingStatus() const { return m_waState; }
+    QString playingVoiceId() const { return m_playingVoiceId; }
+    QString playingVoiceState() const { return m_playingVoiceState; }
+    qint64 playingVoicePosition() const { return m_playingVoicePosMs; }
+    qint64 playingVoiceDuration() const { return m_playingVoiceDurMs; }
+    double voiceSpeed() const { return m_voiceSpeed; }
+    int voiceRevision() const { return m_voiceRevision; }
     QString host() const;
     // The account this one is for, set before start(); a new one stays
     // empty until someone signs in.
@@ -235,6 +247,11 @@ public:
     Q_INVOKABLE void cancelWhatsAppPairing();
     Q_INVOKABLE void openWhatsAppPhone(const QString &phone);
     Q_INVOKABLE void requestAvatar(const QString &jid);
+    Q_INVOKABLE void toggleVoice(qint64 messageId);
+    Q_INVOKABLE void seekVoice(qint64 messageId, double fraction);
+    Q_INVOKABLE void cycleVoiceSpeed();
+    Q_INVOKABLE void stopVoice();
+    Q_INVOKABLE bool isVoicePlayed(qint64 messageId) const;
     // The signed-in account for the phone, as {link, code}: an
     // omajim://login?… link sealed with the code (see LoginLink), empty
     // when there's no password or the account doesn't fit in a QR code.
@@ -404,6 +421,8 @@ signals:
     void signedInChanged();
     void protocolChanged();
     void pairingChanged();
+    void voicePlaybackChanged();
+    void voiceRevisionChanged();
     void connectionStateChanged();
     void statusChanged();
     void customStatusesChanged();
@@ -480,7 +499,7 @@ private:
     void handleWhatsAppReaction(const QString &chat, const QString &messageId,
                                 const QString &sender, const QString &emoji);
     void handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
-                               const QString &kind);
+                               const QString &kind, qint64 until);
     void handleWhatsAppTyping(const QString &chat, const QString &sender, bool composing);
     void handleWhatsAppPresence(const QString &jid, bool online, qint64 lastSeen);
     void handleWhatsAppMediaDownloaded(const QString &id, const QString &chat,
@@ -492,6 +511,13 @@ private:
                                     const QVariantList &messages);
     void handleWhatsAppLidMapping(const QString &lid, const QString &pn);
     void handleWhatsAppPreviewReady(const QString &id, const QString &chat, const QString &path);
+    void handleWhatsAppVoiceState(const QString &id, const QString &state, qint64 positionMs,
+                                  qint64 durationMs, double speed, const QVariantList &waveform);
+    void handleWhatsAppVoiceAnalyzed(const QString &id, const QString &chat, int seconds,
+                                     const QVariantList &waveform);
+    void handleWhatsAppChatFlags(const QString &chat, int muted, int archived);
+    void downloadWhatsAppVoice(qint64 messageId, bool silent = true);
+    void markVoicePlayedLocal(qint64 messageId, bool sendReceipt);
     bool sendWhatsAppMessage(const QString &body);
     void sendWhatsAppFile(const QFileInfo &info);
     void downloadWhatsAppFile(qint64 messageId);
@@ -725,7 +751,17 @@ private:
     QString m_waPendingDir;
     QHash<QString, qint64> m_waPendingSends;
     QHash<QString, qint64> m_waDownloads;
+    QSet<QString> m_waSilentDownloads;
     QHash<QString, qint64> m_waPreviewFetching;
+    QSet<QString> m_waVoiceAnalyzing;
+    QString m_playingVoiceId;
+    QString m_playingVoiceState = QStringLiteral("idle");
+    qint64 m_playingVoicePosMs = 0;
+    qint64 m_playingVoiceDurMs = 0;
+    double m_voiceSpeed = 1.0;
+    qint64 m_waAutoPlayVoiceId = 0;
+    QSet<qint64> m_waPlayedVoiceIds;
+    int m_voiceRevision = 0;
     QHash<QString, QStringList> m_waGroupParticipants;
     QHash<QString, QStringList> m_waUnreadIds;
     QHash<QString, QString> m_waLidToPn;

@@ -16,6 +16,8 @@ struct Contact {
     // A round picture on disk, as a file URL for QML, or empty.
     QString avatar;
     int unread = 0;
+    // Muted conversations stay quiet and do not inflate account unread totals.
+    bool muted = false;
     // A group chat (XEP-0045) rather than a person.
     bool isRoom = false;
     // The roster's groups for a person.
@@ -57,7 +59,7 @@ class ContactModel : public QAbstractListModel {
     Q_PROPERTY(bool showOffline READ showOffline WRITE setShowOffline NOTIFY showOfflineChanged)
 
 public:
-    enum Role { JidRole = Qt::UserRole + 1, NameRole, PresenceRole, StatusTextRole, UnreadRole, AvatarRole, IsRoomRole, AliasRole, RosterNameRole,
+    enum Role { JidRole = Qt::UserRole + 1, NameRole, PresenceRole, StatusTextRole, UnreadRole, MutedRole, AvatarRole, IsRoomRole, AliasRole, RosterNameRole,
                 LastActivityRole, LastMessageRole, LastOutgoingRole, GroupRole, DraftRole };
 
     explicit ContactModel(QObject *parent = nullptr);
@@ -108,6 +110,8 @@ public:
     void addUnread(const QString &jid);
     void setUnread(const QString &jid, int count);
     void clearUnread(const QString &jid);
+    void setMuted(const QString &jid, bool muted);
+    bool isMuted(const QString &jid) const { return m_contacts.value(jid).muted; }
 
     bool contains(const QString &jid) const { return m_contacts.contains(jid); }
     Contact contact(const QString &jid) const { return m_contacts.value(jid); }

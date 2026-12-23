@@ -11,8 +11,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/higorhgon/omajim'
 license=('MIT')
 # qt6-imageformats reads WebP, smileys included.
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-imageformats' 'qxmpp' 'libsecret' 'xdg-desktop-portal' 'wayland')
-makedepends=('gcc' 'make' 'git' 'wayland-protocols' 'rust')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-imageformats' 'qxmpp' 'libsecret' 'xdg-desktop-portal' 'wayland' 'alsa-lib')
+makedepends=('gcc' 'make' 'cmake' 'git' 'wayland-protocols' 'rust')
 provides=('omajim' 'omajim-qt')
 # O pacote desta reescrita enquanto ela estava na branch qt.
 conflicts=('omajim-qt')

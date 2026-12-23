@@ -149,14 +149,14 @@ Item {
         // the widest: born narrow, a long link would wrap into a line many
         // times its height, and the list, placing it at the end, would keep
         // recreating it as it shrinks, without end.
-        width: Math.min(line.width * 0.72, line.kind === "file" ? 420
-                        : line.sticker !== "" ? Math.max(stickerLoader.Layout.preferredWidth, Math.ceil(stampRow.implicitWidth) + 2,
-                                                         reactionLoader.item ? reactionLoader.item.implicitWidth : 0) + 28
+        width: Math.min(line.width * 0.72, line.kind === "file"
+                        ? (line.url.indexOf("wa-media:") === 0 && line.url.indexOf("\"kind\":\"audio\"") >= 0 ? 340 : 420)
+                        : line.sticker !== "" ? Math.max(stickerLoader.Layout.preferredWidth,
+                                                         (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28
                         : measure.implicitWidth <= 0 ? line.width * 0.72
                         : Math.max(Math.ceil(measure.implicitWidth) + 2, Math.ceil(senderMeasure.implicitWidth) + 2,
                                    line.reply && line.reply.id ? 220 : 64,
-                                   reactionLoader.item ? reactionLoader.item.implicitWidth : 0,
-                                   Math.ceil(stampRow.implicitWidth) + 2) + 28)
+                                   (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28)
         height: content.implicitHeight + 20
         radius: theme.radius
         // Ours in a tint of the accent, theirs on the theme's button color.
@@ -362,8 +362,50 @@ Item {
                     readonly property alias pictureBar: pictureBar
                     readonly property alias fileBadge: fileBadge
                     readonly property alias fileName: fileName
+                    readonly property alias voicePlayBtn: voicePlayBtn
+                    readonly property alias waveArea: waveArea
+                    readonly property alias voiceSpeedBtn: voiceSpeedBtn
                     readonly property bool hasCaption: line.body.indexOf("\n") >= 0
                         || (line.body.indexOf(" ") >= 0 && !/\.[a-zA-Z0-9]{1,5}$/.test(line.body))
+                    readonly property var waAudioMeta: {
+                        backend.voiceRevision
+                        if (line.url.indexOf("wa-media:") !== 0)
+                            return null
+                        try {
+                            const obj = JSON.parse(line.url.slice(9))
+                            if (obj && obj.kind === "audio")
+                                return obj
+                        } catch (e) {}
+                        return null
+                    }
+                    readonly property bool isVoiceCard: waAudioMeta !== null
+                    readonly property string voiceKey: String(line.messageId)
+                    readonly property bool isActiveVoice: isVoiceCard && backend.playingVoiceId === voiceKey
+                    readonly property string activeVoiceState: isActiveVoice ? backend.playingVoiceState : "idle"
+                    readonly property real voiceProgress: {
+                        if (!isActiveVoice || backend.playingVoiceDuration <= 0)
+                            return 0
+                        return Math.max(0, Math.min(1, backend.playingVoicePosition / backend.playingVoiceDuration))
+                    }
+                    readonly property bool voicePlayed: {
+                        backend.voiceRevision
+                        if (!isVoiceCard)
+                            return true
+                        if (waAudioMeta && waAudioMeta.played)
+                            return true
+                        return backend.isVoicePlayed(line.messageId)
+                    }
+                    function formatDuration(totalSeconds) {
+                        const s = Math.max(0, Math.floor(totalSeconds))
+                        const m = Math.floor(s / 60)
+                        const r = s % 60
+                        return m + ":" + (r < 10 ? "0" + r : r)
+                    }
+                    function speedLabel(sp) {
+                        if (sp >= 1.75) return "2x"
+                        if (sp >= 1.25) return "1.5x"
+                        return "1x"
+                    }
 
                     // A picture as a file: the picture fills the bubble, with the
                     // name, size, and actions over its lower edge, as in Gajim.
@@ -489,10 +531,202 @@ Item {
                         wrapMode: Text.Wrap
                     }
 
+                    // WhatsApp voice / audio message player (ZapFast-style): play/pause
+                    // button, scrubbable waveform bars, duration + unplayed dot, and speed chip.
+                    RowLayout {
+                        id: voiceCard
+                        visible: isVoiceCard
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Rectangle {
+                            id: voicePlayBtn
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 38
+                            implicitHeight: 38
+                            radius: 19
+                            readonly property bool lit: line.pointerOver(voicePlayBtn)
+                            color: Qt.alpha(line.ui.accent, lit ? 0.38 : 0.22)
+                            border.color: lit ? Qt.alpha(line.ui.accent, 0.75) : "transparent"
+                            border.width: 1
+                            TapHandler {
+                                onTapped: backend.toggleVoice(line.messageId)
+                            }
+
+                            BusyIndicator {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                running: line.transferState === "downloading" || activeVoiceState === "loading"
+                                visible: running
+                            }
+
+                            // Pause bars
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 4
+                                visible: activeVoiceState === "playing" && line.transferState !== "downloading"
+                                Rectangle { width: 3.5; height: 14; radius: 1.5; color: line.ui.accent }
+                                Rectangle { width: 3.5; height: 14; radius: 1.5; color: line.ui.accent }
+                            }
+
+                            // Play triangle (drawn crisp on Canvas)
+                            Canvas {
+                                id: playIconCanvas
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: 1
+                                width: 16
+                                height: 16
+                                visible: activeVoiceState !== "playing" && activeVoiceState !== "loading"
+                                         && line.transferState !== "downloading"
+                                property color strokeColor: line.ui.accent
+                                onStrokeColorChanged: requestPaint()
+                                onVisibleChanged: if (visible) requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.beginPath()
+                                    ctx.moveTo(3, 2)
+                                    ctx.lineTo(14, 8)
+                                    ctx.lineTo(3, 14)
+                                    ctx.closePath()
+                                    ctx.lineWidth = 1.8
+                                    ctx.lineJoin = "round"
+                                    ctx.strokeStyle = strokeColor
+                                    ctx.stroke()
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 2
+
+                            Item {
+                                id: waveArea
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+
+                                Canvas {
+                                    id: waveCanvas
+                                    anchors.fill: parent
+                                    property var bars: waAudioMeta && waAudioMeta.waveform && waAudioMeta.waveform.length > 0
+                                                       ? waAudioMeta.waveform : null
+                                    property real progress: voiceProgress
+                                    property string state: activeVoiceState
+                                    property color activeColor: line.ui.accent
+                                    property color idleColor: Qt.alpha(line.ui.muted, 0.72)
+                                    onBarsChanged: requestPaint()
+                                    onProgressChanged: requestPaint()
+                                    onStateChanged: requestPaint()
+                                    onWidthChanged: requestPaint()
+                                    onActiveColorChanged: requestPaint()
+                                    onIdleColorChanged: requestPaint()
+                                    onPaint: {
+                                        const ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        if (width <= 2 || height <= 2)
+                                            return
+                                        const pitch = 3.0
+                                        const count = Math.floor(width / pitch)
+                                        if (count <= 0)
+                                            return
+                                        const midY = height / 2.0
+                                        const playedX = progress * width
+                                        const active = state !== "idle"
+                                        for (let i = 0; i < count; ++i) {
+                                            const raw = bars ? Number(bars[Math.floor(i * bars.length / count)]) : 14
+                                            const level = Math.max(0, Math.min(100, isNaN(raw) ? 14 : raw)) / 100.0
+                                            const h = Math.max(2.0, 2.0 + level * (height - 4.0))
+                                            const x = i * pitch + 0.5
+                                            ctx.fillStyle = (active && x <= playedX) ? activeColor : idleColor
+                                            ctx.beginPath()
+                                            ctx.roundedRect(x, midY - h / 2.0, 2.0, h, 1.0, 1.0)
+                                            ctx.fill()
+                                        }
+                                        if ((state === "playing" || state === "paused") && width >= 10) {
+                                            const knobX = Math.max(5, Math.min(width - 5, playedX))
+                                            ctx.fillStyle = activeColor
+                                            ctx.beginPath()
+                                            ctx.arc(knobX, midY, 4.5, 0, Math.PI * 2)
+                                            ctx.fill()
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    enabled: line.localPath !== ""
+                                    onClicked: mouse => {
+                                        if (width > 0)
+                                            backend.seekVoice(line.messageId, mouse.x / width)
+                                    }
+                                    onPositionChanged: mouse => {
+                                        if (pressed && width > 0)
+                                            backend.seekVoice(line.messageId, mouse.x / width)
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Label {
+                                    text: {
+                                        if (line.transferState === "failed")
+                                            return qsTr("Failed — click to retry")
+                                        if (activeVoiceState === "playing" || activeVoiceState === "paused")
+                                            return formatDuration(backend.playingVoicePosition / 1000.0)
+                                        if (waAudioMeta && waAudioMeta.seconds > 0)
+                                            return formatDuration(waAudioMeta.seconds)
+                                        if (isActiveVoice && backend.playingVoiceDuration > 0)
+                                            return formatDuration(backend.playingVoiceDuration / 1000.0)
+                                        return line.fileSize !== "" ? line.fileSize : "0:00"
+                                    }
+                                    color: line.transferState === "failed" ? line.ui.error : line.ui.muted
+                                    font.pixelSize: 11
+                                }
+                                Rectangle {
+                                    visible: !line.outgoing && !voicePlayed && line.transferState !== "failed"
+                                    implicitWidth: 6
+                                    implicitHeight: 6
+                                    radius: 3
+                                    color: line.ui.accent
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+
+                        Rectangle {
+                            id: voiceSpeedBtn
+                            visible: line.localPath !== ""
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 42
+                            implicitHeight: 22
+                            radius: 11
+                            readonly property bool lit: line.pointerOver(voiceSpeedBtn)
+                            color: backend.voiceSpeed > 1.0
+                                   ? Qt.alpha(line.ui.accent, lit ? 0.44 : 0.28)
+                                   : Qt.alpha(line.ui.foreground, lit ? 0.20 : 0.08)
+                            border.color: lit ? Qt.alpha(backend.voiceSpeed > 1.0 ? line.ui.accent : line.ui.foreground, 0.35) : "transparent"
+                            border.width: 1
+                            TapHandler { onTapped: backend.cycleVoiceSpeed() }
+                            Label {
+                                anchors.centerIn: parent
+                                text: speedLabel(backend.voiceSpeed)
+                                color: backend.voiceSpeed > 1.0 ? line.ui.accent : (voiceSpeedBtn.lit ? line.ui.foreground : line.ui.muted)
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+
                     // Any other file: its kind, name, and size, with the actions on
                     // the right, as in Gajim.
                     RowLayout {
-                        visible: !pictureCard.visible
+                        visible: !pictureCard.visible && !voiceCard.visible
                         Layout.fillWidth: true
                         spacing: 12
 
@@ -594,105 +828,121 @@ Item {
                 }
             }
 
-            // Reactions, one chip per emoji; a click adds or takes back ours.
-            Loader {
-                id: reactionLoader
+            // Footer: reactions on the left, timestamp & delivery state always
+            // aligned to the bottom-right corner on the same row.
+            RowLayout {
+                id: footerRow
                 Layout.fillWidth: true
-                active: !!(line.reactions && line.reactions.length > 0)
-                visible: active
-                sourceComponent: Flow {
-                    id: reactionRow
-                    spacing: 6
-                    Repeater {
-                        model: line.reactions || []
-                        delegate: Rectangle {
-                            id: chip
-                            required property var modelData
-                            implicitWidth: chipLabel.implicitWidth + 16
+                spacing: 8
+
+                // Reactions, one chip per emoji; a click adds or takes back ours.
+                Loader {
+                    id: reactionLoader
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignBottom
+                    active: !!(line.reactions && line.reactions.length > 0)
+                    visible: active
+                    sourceComponent: Flow {
+                        id: reactionRow
+                        spacing: 6
+                        Repeater {
+                            model: line.reactions || []
+                            delegate: Rectangle {
+                                id: chip
+                                required property var modelData
+                                implicitWidth: chipLabel.implicitWidth + 16
+                                implicitHeight: 24
+                                radius: Math.min(4, theme.radius)
+                                readonly property bool lit: line.pointerOver(chip)
+                                color: modelData.mine ? Qt.alpha(line.ui.accent, lit ? 0.4 : 0.25) : lit ? line.ui.hover : line.ui.background
+                                border.color: modelData.mine ? line.ui.accent : line.ui.border
+                                Label {
+                                    id: chipLabel
+                                    anchors.centerIn: parent
+                                    text: "%1 %2".arg(chip.modelData.emoji).arg(chip.modelData.count)
+                                    color: line.ui.foreground
+                                    font.pixelSize: 12
+                                }
+                                ToolTip.visible: lit
+                                ToolTip.text: chip.modelData.who
+                                TapHandler { onTapped: backend.toggleReaction(line.messageId, chip.modelData.emoji) }
+                            }
+                        }
+                        // Any other emoji, from the picker, as Gajim's reactions bar.
+                        Rectangle {
+                            id: addChip
+                            implicitWidth: 34
                             implicitHeight: 24
                             radius: Math.min(4, theme.radius)
-                            readonly property bool lit: line.pointerOver(chip)
-                            color: modelData.mine ? Qt.alpha(line.ui.accent, lit ? 0.4 : 0.25) : lit ? line.ui.hover : line.ui.background
-                            border.color: modelData.mine ? line.ui.accent : line.ui.border
-                            Label {
-                                id: chipLabel
+                            readonly property bool lit: line.pointerOver(addChip)
+                            color: lit ? line.ui.hover : line.ui.background
+                            border.color: line.ui.border
+                            AppIcon {
                                 anchors.centerIn: parent
-                                text: "%1 %2".arg(chip.modelData.emoji).arg(chip.modelData.count)
-                                color: line.ui.foreground
-                                font.pixelSize: 12
+                                width: 15
+                                height: 15
+                                name: "smile-plus"
+                                color: line.ui.muted
                             }
                             ToolTip.visible: lit
-                            ToolTip.text: chip.modelData.who
-                            TapHandler { onTapped: backend.toggleReaction(line.messageId, chip.modelData.emoji) }
+                            ToolTip.text: qsTr("Add a reaction")
+                            TapHandler { onTapped: line.ListView.view.pickReaction(addChip, line.messageId) }
                         }
                     }
-                    // Any other emoji, from the picker, as Gajim's reactions bar.
-                    Rectangle {
-                        id: addChip
-                        implicitWidth: 34
-                        implicitHeight: 24
-                        radius: Math.min(4, theme.radius)
-                        readonly property bool lit: line.pointerOver(addChip)
-                        color: lit ? line.ui.hover : line.ui.background
-                        border.color: line.ui.border
-                        AppIcon {
-                            anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            name: "smile-plus"
-                            color: line.ui.muted
-                        }
-                        ToolTip.visible: lit
-                        ToolTip.text: qsTr("Add a reaction")
-                        TapHandler { onTapped: line.ListView.view.pickReaction(addChip, line.messageId) }
+                }
+
+                Item {
+                    visible: !reactionLoader.active
+                    Layout.fillWidth: true
+                }
+
+                // When it was written, and whether it was forwarded, edited or
+                // delivered — always on the bottom-right corner of the bubble.
+                RowLayout {
+                    id: stampRow
+                    Layout.alignment: Qt.AlignRight | Qt.AlignBottom
+                    Layout.bottomMargin: reactionLoader.active ? 3 : 0
+                    spacing: 4
+
+                    Label {
+                        // The date is in the day's separator.
+                        // Reading translator.language re-renders on a language switch.
+                        text: translator.language, line.stamp.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                        color: line.ui.muted
+                        font.pixelSize: 11
                     }
-                }
-            }
-
-            // When it was written, and whether it was forwarded, edited or
-            // delivered.
-            RowLayout {
-                id: stampRow
-                Layout.alignment: line.outgoing ? Qt.AlignRight : Qt.AlignLeft
-                spacing: 4
-
-                Label {
-                    // The date is in the day's separator.
-                    // Reading translator.language re-renders on a language switch.
-                    text: translator.language, line.stamp.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-                    color: line.ui.muted
-                    font.pixelSize: 11
-                }
-                Label {
-                    visible: line.forwarded
-                    text: qsTr("(forwarded)")
-                    color: line.ui.muted
-                    font.pixelSize: 11
-                    font.italic: true
-                }
-                Label {
-                    visible: line.edited
-                    text: qsTr("(edited)")
-                    color: line.ui.muted
-                    font.pixelSize: 11
-                    font.italic: true
-                }
-                // How far ours got, as ZapFast shows it: a clock while it
-                // waits to go out, one check once the server has it, two
-                // once the other side does, two in the accent once read.
-                AppIcon {
-                    id: deliveredMark
-                    visible: line.outgoing
-                    implicitWidth: 15
-                    implicitHeight: 15
-                    name: line.sendState === 0 ? "delivery-pending" : line.sendState === 1 ? "delivery-tick" : "delivery-ticks"
-                    // Read in ZapFast's blue, for dark themes or light ones.
-                    color: line.sendState === 3 ? (line.ui.background.hslLightness < 0.5 ? "#53bdeb" : "#027eb5")
-                                                : line.ui.muted
-                    ToolTip.visible: line.pointerOver(deliveredMark)
-                    ToolTip.text: line.sendState === 0 ? qsTr("Waiting to be sent")
-                                : line.sendState === 1 ? qsTr("Sent to the server")
-                                : line.sendState === 2 ? qsTr("Received") : qsTr("Read")
+                    Label {
+                        visible: line.forwarded
+                        text: qsTr("(forwarded)")
+                        color: line.ui.muted
+                        font.pixelSize: 11
+                        font.italic: true
+                    }
+                    Label {
+                        visible: line.edited
+                        text: qsTr("(edited)")
+                        color: line.ui.muted
+                        font.pixelSize: 11
+                        font.italic: true
+                    }
+                    // How far ours got, as ZapFast shows it: a clock while it
+                    // waits to go out, one check once the server has it, two
+                    // once the other side does, two in the accent once read.
+                    AppIcon {
+                        id: deliveredMark
+                        visible: line.outgoing
+                        implicitWidth: 15
+                        implicitHeight: 15
+                        name: line.sendState === 0 ? "delivery-pending" : line.sendState === 1 ? "delivery-tick" : "delivery-ticks"
+                        // Read in ZapFast's blue, for dark themes or light ones.
+                        color: line.sendState === 3 ? (line.ui.background.hslLightness < 0.5 ? "#53bdeb" : "#027eb5")
+                                                    : line.ui.muted
+                        ToolTip.visible: line.pointerOver(deliveredMark)
+                        ToolTip.text: line.sendState === 0 ? qsTr("Waiting to be sent")
+                                    : line.sendState === 1 ? qsTr("Sent to the server")
+                                    : line.sendState === 2 ? qsTr("Received") : qsTr("Read")
+                    }
                 }
             }
         }
@@ -895,20 +1145,28 @@ Item {
         // on links and on what opens or reacts.
         function cursorAt(x, y) {
             const over = item => item && item.visible && item.contains(mapToItem(item, x, y))
+            const rx = reactionLoader.item
+            if (over(rx)) {
+                const point = mapToItem(rx, x, y)
+                return rx.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
             if (line.kind === "text") {
                 if (over(quoteLoader.item))
                     return Qt.PointingHandCursor
-                const rx = reactionLoader.item
-                if (over(rx)) {
-                    const point = mapToItem(rx, x, y)
-                    return rx.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
-                }
                 const point = mapToItem(bodyText, x, y)
                 return over(bodyText) && bodyText.linkAt(point.x, point.y) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
             }
             const fl = fileLoader.item
-            if (fl && line.localPath !== "" && (over(fl.pictureCard) && !over(fl.pictureBar) || over(fl.fileBadge) || over(fl.fileName)))
-                return Qt.PointingHandCursor
+            if (fl) {
+                if (over(fl.voicePlayBtn) || over(fl.voiceSpeedBtn)
+                    || (line.localPath !== "" && over(fl.waveArea)))
+                    return Qt.PointingHandCursor
+                if (over(fl.pictureCard) && !over(fl.pictureBar)
+                    && (line.localPath !== "" || line.transferState === "remote" || line.transferState === "failed"))
+                    return Qt.PointingHandCursor
+                if (line.localPath !== "" && (over(fl.fileBadge) || over(fl.fileName)))
+                    return Qt.PointingHandCursor
+            }
             return Qt.ArrowCursor
         }
         cursorShape: {

@@ -40,6 +40,15 @@ Popup {
     width: 320
     height: Math.min(460, content.implicitHeight + topPadding + bottomPadding)
     padding: 6
+    property double closedAt: 0
+    // The press on the button that closed it must not immediately reopen it.
+    function toggle() {
+        if (visible)
+            close()
+        else if (Date.now() - closedAt > 300)
+            open()
+    }
+    onClosed: closedAt = Date.now()
     onAboutToShow: refresh()
     background: Rectangle {
         radius: theme.radius

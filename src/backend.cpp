@@ -248,6 +248,13 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     connect(&m_contacts, &ContactModel::showOfflineChanged, this,
             [this] { m_settings.setValue("ui/showOffline", m_contacts.showOffline()); });
     m_sidebarCollapsed = m_settings.value("ui/sidebarCollapsed", false).toBool();
+    m_voiceSpeed = m_settings.value("ui/voiceSpeed", 1.0).toDouble();
+    if (m_voiceSpeed < 1.25)
+        m_voiceSpeed = 1.0;
+    else if (m_voiceSpeed < 1.75)
+        m_voiceSpeed = 1.5;
+    else
+        m_voiceSpeed = 2.0;
     m_status = m_settings.value("account/status", "online").toString();
     m_statusMessage = m_settings.value("account/statusMessage").toString();
 
@@ -616,6 +623,24 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
                 emit smileyPicturePicked(path);
             else
                 sendFile(path, m_pickMethod);
+        });
+        connect(m_filePicker, &FilePicker::pickedMultiple, this, [this](const QStringList &paths) {
+            if (!m_picking)
+                return;
+            m_picking = false;
+            for (const QString &path : paths) {
+                if (path.isEmpty())
+                    continue;
+                if (m_pickMethod == "avatar") {
+                    setAvatar(path);
+                    break;
+                }
+                if (m_pickMethod == "smiley") {
+                    emit smileyPicturePicked(path);
+                    break;
+                }
+                sendFile(path, m_pickMethod);
+            }
         });
         connect(m_filePicker, &FilePicker::failed, this, [this](const QString &error) {
             if (m_picking || !m_saveSource.isEmpty())
@@ -1190,7 +1215,10 @@ void Backend::pickFile(const QString &method, const QString &title) {
         return;
     m_pickMethod = method;
     m_picking = true;
-    m_filePicker->openFile(title);
+    if (method == "avatar" || method == "smiley")
+        m_filePicker->openFile(title);
+    else
+        m_filePicker->openFiles(title);
 }
 
 // Custom statuses are kept as "status:message", the status first, as it
@@ -1466,6 +1494,9 @@ void Backend::openHistory() {
         }
         openConversation(jid);
     }
+    const QSet<QString> muted = m_history.mutedChats();
+    for (const QString &jid : muted)
+        m_contacts.setMuted(jid, true);
     const auto unread = m_history.unreadCounts();
     for (auto it = unread.cbegin(); it != unread.cend(); ++it) {
         if (isWhatsApp()) {
@@ -1477,6 +1508,8 @@ void Backend::openHistory() {
         }
         if (!m_contacts.isOpen(it.key()))
             openConversation(it.key());
+        if (muted.contains(it.key()))
+            m_contacts.setMuted(it.key(), true);
         m_contacts.setUnread(it.key(), it.value());
     }
     // Closed conversations stay findable, even with people not in the roster.
@@ -1889,8 +1922,9 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
         m_contacts.addUnread(entry.peer);
         m_history.setUnread(entry.peer, m_contacts.contact(entry.peer).unread);
         if (delivery == Delivery::Archived) {
-            ++m_archivedUnread;
-        } else if (m_status != "dnd") {
+            if (!m_contacts.isMuted(entry.peer))
+                ++m_archivedUnread;
+        } else if (m_status != "dnd" && !m_contacts.isMuted(entry.peer)) {
             // A busy group chat would notify all day; only being named, or
             // a private message, is worth it.
             const bool privateMessage = !m_rooms.contains(entry.peer);
@@ -3857,6 +3891,21 @@ void Backend::ensurePreview(const HistoryEntry &entry) {
         const QString mediaJson = entry.url.mid(9);
         const QJsonObject obj = QJsonDocument::fromJson(mediaJson.toUtf8()).object();
         const QString kind = obj.value(QStringLiteral("kind")).toString();
+        if (kind == QLatin1String("audio")) {
+            if (entry.state == "done" && !entry.filePath.isEmpty() && QFileInfo::exists(entry.filePath)) {
+                if (obj.value(QStringLiteral("waveform")).toArray().isEmpty()
+                    && m_wa && !entry.xmppId.isEmpty() && !m_waVoiceAnalyzing.contains(entry.xmppId)) {
+                    m_waVoiceAnalyzing.insert(entry.xmppId);
+                    m_wa->analyzeVoice(entry.xmppId, entry.peer, entry.filePath);
+                }
+            } else if (entry.state == "remote"
+                       && m_wa && m_waState == QLatin1String("connected")
+                       && entry.fileSize <= 5 * 1024 * 1024
+                       && !m_waDownloads.contains(entry.xmppId)) {
+                downloadWhatsAppVoice(entry.id);
+            }
+            return;
+        }
         const bool isImg = kind == QLatin1String("image") || kind == QLatin1String("sticker")
                            || TextFormat::isImageName(entry.filePath);
         if (isImg && !entry.filePath.isEmpty() && entry.state == "done" && QFileInfo::exists(entry.filePath)) {

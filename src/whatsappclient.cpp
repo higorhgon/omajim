@@ -124,12 +124,17 @@ void WhatsAppClient::sendFile(const QString &clientId, const QString &chat, cons
 }
 
 void WhatsAppClient::downloadMedia(const QString &messageId, const QString &chat,
-                                   const QString &mediaJson, const QString &destPath) {
-    sendCommand({{QStringLiteral("cmd"), QStringLiteral("download_media")},
-                 {QStringLiteral("message_id"), messageId},
-                 {QStringLiteral("chat"), chat},
-                 {QStringLiteral("media_json"), mediaJson},
-                 {QStringLiteral("dest_path"), destPath}});
+                                   const QString &mediaJson, const QString &destPath,
+                                   bool fromMe, const QString &sender) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("download_media")},
+                    {QStringLiteral("message_id"), messageId},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("media_json"), mediaJson},
+                    {QStringLiteral("dest_path"), destPath},
+                    {QStringLiteral("from_me"), fromMe}};
+    if (!sender.isEmpty())
+        cmd.insert(QStringLiteral("sender"), sender);
+    sendCommand(cmd);
 }
 
 void WhatsAppClient::fetchPreview(const QString &messageId, const QString &chat,
@@ -155,6 +160,47 @@ void WhatsAppClient::markRead(const QString &chat, const QStringList &messageIds
     if (!sender.isEmpty())
         cmd.insert(QStringLiteral("sender"), sender);
     sendCommand(cmd);
+}
+
+void WhatsAppClient::markPlayed(const QString &chat, const QString &messageId,
+                                const QString &sender) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("mark_played")},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("message_id"), messageId}};
+    if (!sender.isEmpty())
+        cmd.insert(QStringLiteral("sender"), sender);
+    sendCommand(cmd);
+}
+
+void WhatsAppClient::playVoice(const QString &id, const QString &path, double speed) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("play_voice")},
+                 {QStringLiteral("id"), id},
+                 {QStringLiteral("path"), path},
+                 {QStringLiteral("speed"), speed}});
+}
+
+void WhatsAppClient::seekVoice(const QString &id, const QString &path, double fraction, double speed) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("seek_voice")},
+                 {QStringLiteral("id"), id},
+                 {QStringLiteral("path"), path},
+                 {QStringLiteral("fraction"), fraction},
+                 {QStringLiteral("speed"), speed}});
+}
+
+void WhatsAppClient::setVoiceSpeed(double speed) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("set_voice_speed")},
+                 {QStringLiteral("speed"), speed}});
+}
+
+void WhatsAppClient::stopVoice() {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("stop_voice")}});
+}
+
+void WhatsAppClient::analyzeVoice(const QString &id, const QString &chat, const QString &path) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("analyze_voice")},
+                 {QStringLiteral("id"), id},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("path"), path}});
 }
 
 void WhatsAppClient::fetchAvatar(const QString &jid, const QString &destPath) {
@@ -243,7 +289,8 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
         for (const QJsonValue &v : arr)
             ids << v.toString();
         emit receiptReceived(obj.value(QStringLiteral("chat")).toString(), ids,
-                             obj.value(QStringLiteral("kind")).toString());
+                             obj.value(QStringLiteral("kind")).toString(),
+                             obj.value(QStringLiteral("until")).toInteger(0));
     } else if (ev == QLatin1String("typing")) {
         emit typingReceived(obj.value(QStringLiteral("chat")).toString(),
                             obj.value(QStringLiteral("sender")).toString(),
@@ -281,5 +328,33 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
         emit previewReady(obj.value(QStringLiteral("id")).toString(),
                           obj.value(QStringLiteral("chat")).toString(),
                           obj.value(QStringLiteral("path")).toString());
+    } else if (ev == QLatin1String("voice_state")) {
+        QVariantList bars;
+        const QJsonArray arr = obj.value(QStringLiteral("waveform")).toArray();
+        bars.reserve(arr.size());
+        for (const QJsonValue &v : arr)
+            bars << v.toInt();
+        emit voiceStateChanged(obj.value(QStringLiteral("id")).toString(),
+                               obj.value(QStringLiteral("state")).toString(),
+                               obj.value(QStringLiteral("position_ms")).toInteger(0),
+                               obj.value(QStringLiteral("duration_ms")).toInteger(0),
+                               obj.value(QStringLiteral("speed")).toDouble(1.0),
+                               bars);
+    } else if (ev == QLatin1String("voice_analyzed")) {
+        QVariantList bars;
+        const QJsonArray arr = obj.value(QStringLiteral("waveform")).toArray();
+        bars.reserve(arr.size());
+        for (const QJsonValue &v : arr)
+            bars << v.toInt();
+        emit voiceAnalyzed(obj.value(QStringLiteral("id")).toString(),
+                           obj.value(QStringLiteral("chat")).toString(),
+                           obj.value(QStringLiteral("seconds")).toInt(0),
+                           bars);
+    } else if (ev == QLatin1String("chat_flags")) {
+        const int muted = obj.contains(QStringLiteral("muted"))
+            ? (obj.value(QStringLiteral("muted")).toBool() ? 1 : 0) : -1;
+        const int archived = obj.contains(QStringLiteral("archived"))
+            ? (obj.value(QStringLiteral("archived")).toBool() ? 1 : 0) : -1;
+        emit chatFlagsChanged(obj.value(QStringLiteral("chat")).toString(), muted, archived);
     }
 }

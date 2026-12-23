@@ -377,7 +377,14 @@ ApplicationWindow {
                     text: backend.jid !== "" ? backend.jid : qsTr("New account")
                     color: win.ui.foreground
                 }
-                // Messages waiting on the other accounts.
+                AppIcon {
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 16
+                    implicitHeight: 16
+                    name: "chevron-down"
+                    color: win.ui.muted
+                }
+                // Messages waiting on the other accounts (not the active one).
                 Rectangle {
                     id: othersBadge
                     readonly property int others: accounts.totalUnread - backend.contacts.totalUnread
@@ -399,13 +406,6 @@ ApplicationWindow {
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                     }
-                }
-                AppIcon {
-                    Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: 16
-                    implicitHeight: 16
-                    name: "chevron-down"
-                    color: win.ui.muted
                 }
             }
 
@@ -476,7 +476,7 @@ ApplicationWindow {
                         }
                         contentItem: RowLayout {
                             id: accountRow
-                            spacing: 28
+                            spacing: 12
                             Label {
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignVCenter
@@ -484,6 +484,22 @@ ApplicationWindow {
                                 color: accountItem.modelData.enabled ? win.ui.foreground : win.ui.muted
                                 font.pixelSize: 13
                                 font.weight: accountItem.modelData.current ? Font.DemiBold : Font.Normal
+                            }
+                            Rectangle {
+                                visible: (accountItem.modelData.unread || 0) > 0
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: Math.max(18, acctUnreadLabel.implicitWidth + 8)
+                                implicitHeight: 18
+                                radius: 9
+                                color: win.ui.accent
+                                Label {
+                                    id: acctUnreadLabel
+                                    anchors.centerIn: parent
+                                    text: accountItem.modelData.unread || 0
+                                    color: win.ui.accentText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
                             }
                             Label {
                                 visible: accountItem.index < 9

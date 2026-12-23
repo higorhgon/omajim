@@ -49,6 +49,8 @@ if [ -n "$ANDROID_ABI" ]; then
     fi
     HOST_TAG="$(ls "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" | head -n 1)"
     TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$HOST_TAG/bin"
+    export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+    export ANDROID_PLATFORM="android-28"
 
     case "$ANDROID_ABI" in
         arm64-v8a)

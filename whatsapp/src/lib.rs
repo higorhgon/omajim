@@ -1,3 +1,5 @@
+mod voice;
+
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
@@ -24,6 +26,7 @@ use whatsapp_rust::wacore::download::Downloadable;
 use whatsapp_rust::wacore::history_sync::{HistorySyncStream, MAX_DECOMPRESSED};
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore_binary::jid::JidExt;
+use whatsapp_rust::{MediaRetryResult, MediaReuploadRequest};
 
 pub type EventCallback = extern "C" fn(*mut c_void, *const c_char);
 
@@ -98,6 +101,10 @@ enum Command {
         chat: String,
         media_json: String,
         dest_path: String,
+        #[serde(default)]
+        from_me: bool,
+        #[serde(default)]
+        sender: Option<String>,
     },
     SendTyping {
         chat: String,
@@ -127,6 +134,31 @@ enum Command {
         chat: String,
         media_json: String,
         dest_path: String,
+    },
+    MarkPlayed {
+        chat: String,
+        message_id: String,
+        sender: Option<String>,
+    },
+    PlayVoice {
+        id: String,
+        path: String,
+        speed: f32,
+    },
+    SeekVoice {
+        id: String,
+        path: String,
+        fraction: f32,
+        speed: f32,
+    },
+    SetVoiceSpeed {
+        speed: f32,
+    },
+    StopVoice,
+    AnalyzeVoice {
+        id: String,
+        chat: String,
+        path: String,
     },
 }
 
@@ -180,6 +212,12 @@ enum InternalEvent {
         message_id: String,
         chat: String,
         path: Option<String>,
+    },
+    VoiceAnalyzed {
+        id: String,
+        chat: String,
+        seconds: u32,
+        waveform: Vec<u8>,
     },
 }
 
@@ -259,6 +297,8 @@ enum OutEvent {
         chat: String,
         message_ids: Vec<String>,
         kind: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
     },
     Typing {
         chat: String,
@@ -306,6 +346,28 @@ enum OutEvent {
         chat: String,
         path: String,
     },
+    VoiceState {
+        id: String,
+        state: String,
+        position_ms: i64,
+        duration_ms: i64,
+        speed: f32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waveform: Option<Vec<u8>>,
+    },
+    VoiceAnalyzed {
+        id: String,
+        chat: String,
+        seconds: u32,
+        waveform: Vec<u8>,
+    },
+    ChatFlags {
+        chat: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        muted: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -324,6 +386,8 @@ struct BatchChat {
     last_activity: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unread: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    muted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -363,6 +427,12 @@ struct DownloadDescriptor {
     file_length: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ptt: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waveform: Option<Vec<u8>>,
 }
 
 struct StoredDownloadable {
@@ -425,6 +495,7 @@ struct Worker {
     read_self_until: HashMap<String, i64>,
     contacts_resynced: bool,
     preview_sem: Arc<tokio::sync::Semaphore>,
+    voice_player: voice::SharedVoicePlayer,
     qr: Option<String>,
     pair_code: Option<String>,
 }
@@ -456,6 +527,19 @@ impl Worker {
                 lid_to_pn.insert(l, p);
             }
         }
+        let voice_sink = sink.clone();
+        let voice_player = Arc::new(Mutex::new(voice::VoicePlayer::new(Arc::new(
+            move |upd: voice::VoiceUpdate| {
+                voice_sink.emit(&OutEvent::VoiceState {
+                    id: upd.id,
+                    state: upd.state.to_owned(),
+                    position_ms: upd.position_ms,
+                    duration_ms: upd.duration_ms,
+                    speed: upd.speed,
+                    waveform: upd.waveform,
+                });
+            },
+        ))));
         Self {
             data_dir,
             device_name,
@@ -476,6 +560,7 @@ impl Worker {
             read_self_until: HashMap::new(),
             contacts_resynced: false,
             preview_sem: Arc::new(tokio::sync::Semaphore::new(4)),
+            voice_player,
             qr: None,
             pair_code: None,
         }
@@ -630,6 +715,9 @@ impl Worker {
     }
 
     async fn stop(&mut self) {
+        if let Ok(mut vp) = self.voice_player.lock() {
+            vp.stop();
+        }
         self.client.take();
         if let Some(handle) = self.handle.take() {
             handle.abort();
@@ -946,6 +1034,8 @@ impl Worker {
                 chat,
                 media_json,
                 dest_path,
+                from_me,
+                sender,
             } => {
                 let Some(client) = self.client.clone() else {
                     self.sink.emit(&OutEvent::MediaDownloaded {
@@ -971,10 +1061,11 @@ impl Worker {
                         let decode_b64 = |opt: Option<String>| -> Option<Vec<u8>> {
                             opt.and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
                         };
-                        let downloadable = StoredDownloadable {
+                        let media_key = decode_b64(desc.media_key);
+                        let mut downloadable = StoredDownloadable {
                             media_type,
                             direct_path: desc.direct_path,
-                            media_key: decode_b64(desc.media_key),
+                            media_key: media_key.clone(),
                             file_sha256: decode_b64(desc.file_sha256),
                             file_enc_sha256: decode_b64(desc.file_enc_sha256),
                             file_length: desc.file_length,
@@ -983,11 +1074,71 @@ impl Worker {
                             tokio::fs::create_dir_all(parent).await?;
                         }
                         let tmp = format!("{dest_path}.part");
-                        let file = std::fs::File::create(&tmp)?;
-                        let writer = client
-                            .download_to_writer(&downloadable, file, Default::default())
-                            .await?;
-                        drop(writer);
+                        let first_res: anyhow::Result<()> = async {
+                            let file = std::fs::File::create(&tmp)?;
+                            let writer = client
+                                .download_to_writer(&downloadable, file, Default::default())
+                                .await?;
+                            drop(writer);
+                            Ok(())
+                        }
+                        .await;
+                        if let Err(first_err) = first_res {
+                            let _ = std::fs::remove_file(&tmp);
+                            let err_text = first_err.to_string();
+                            let expired = ["403", "404", "410"]
+                                .iter()
+                                .any(|code| err_text.contains(code));
+                            let mut retried = false;
+                            if expired
+                                && let Ok(chat_jid) = Jid::from_str(&chat)
+                                && let Some(ref key_bytes) = media_key
+                                && let Ok(key_arr) = <&[u8; 32]>::try_from(key_bytes.as_slice())
+                                && let Ok(msg_id) = whatsapp_rust::MessageId::new(&message_id)
+                            {
+                                let participant = if chat_jid.is_group() {
+                                    sender.as_deref().and_then(|s| Jid::from_str(s).ok())
+                                } else {
+                                    None
+                                };
+                                if let Ok(target) = whatsapp_rust::MessageRef::new(
+                                    &chat_jid,
+                                    msg_id,
+                                    participant.as_ref(),
+                                    from_me,
+                                ) {
+                                    let req = MediaReuploadRequest {
+                                        target,
+                                        media_key: key_arr,
+                                    };
+                                    if let Ok(MediaRetryResult::Success { direct_path }) =
+                                        client.media_reupload().request(&req).await
+                                    {
+                                        downloadable.direct_path = Some(direct_path);
+                                        let second_res: anyhow::Result<()> = async {
+                                            let file = std::fs::File::create(&tmp)?;
+                                            let writer = client
+                                                .download_to_writer(&downloadable, file, Default::default())
+                                                .await?;
+                                            drop(writer);
+                                            Ok(())
+                                        }
+                                        .await;
+                                        if second_res.is_ok() {
+                                            retried = true;
+                                        } else {
+                                            let _ = std::fs::remove_file(&tmp);
+                                        }
+                                    }
+                                }
+                            }
+                            if !retried {
+                                if expired {
+                                    anyhow::bail!("No longer available on WhatsApp's servers");
+                                }
+                                return Err(first_err);
+                            }
+                        }
                         std::fs::rename(&tmp, &dest_path)?;
                         Ok(())
                     }
@@ -1202,6 +1353,83 @@ impl Worker {
                     }));
                 });
             }
+            Command::MarkPlayed {
+                chat,
+                message_id,
+                sender,
+            } => {
+                let (Some(client), Ok(jid)) = (self.client.clone(), Jid::from_str(&chat)) else {
+                    return;
+                };
+                let sender_jid = sender.and_then(|s| Jid::from_str(&s).ok());
+                tokio::spawn(async move {
+                    let ids = [message_id.as_str()];
+                    let _ = client.mark_as_played(&jid, sender_jid.as_ref(), &ids).await;
+                });
+            }
+            Command::PlayVoice { id, path, speed } => {
+                let player = self.voice_player.clone();
+                let sink = self.sink.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(mut vp) = player.lock()
+                        && let Err(err) = vp.toggle(&id, Path::new(&path), speed)
+                    {
+                        eprintln!("[omajim-wa] voice toggle failed: {err}");
+                        sink.emit(&OutEvent::VoiceState {
+                            id,
+                            state: "idle".to_owned(),
+                            position_ms: 0,
+                            duration_ms: 0,
+                            speed,
+                            waveform: None,
+                        });
+                    }
+                });
+            }
+            Command::SeekVoice {
+                id,
+                path,
+                fraction,
+                speed,
+            } => {
+                let player = self.voice_player.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(mut vp) = player.lock()
+                        && let Err(err) = vp.seek(&id, Path::new(&path), fraction, speed)
+                    {
+                        eprintln!("[omajim-wa] voice seek failed: {err}");
+                    }
+                });
+            }
+            Command::SetVoiceSpeed { speed } => {
+                let player = self.voice_player.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(mut vp) = player.lock() {
+                        let _ = vp.set_speed(speed);
+                    }
+                });
+            }
+            Command::StopVoice => {
+                let player = self.voice_player.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(mut vp) = player.lock() {
+                        vp.stop();
+                    }
+                });
+            }
+            Command::AnalyzeVoice { id, chat, path } => {
+                let tx = self.tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Some((seconds, waveform)) = voice::analyze_file(Path::new(&path)) {
+                        let _ = tx.send(WorkerInput::Internal(InternalEvent::VoiceAnalyzed {
+                            id,
+                            chat,
+                            seconds,
+                            waveform,
+                        }));
+                    }
+                });
+            }
             Command::StartChat { phone } => {
                 let Some(client) = self.client.clone() else {
                     self.sink.emit(&OutEvent::ChatStarted {
@@ -1350,6 +1578,19 @@ impl Worker {
                     path: path.unwrap_or_default(),
                 });
             }
+            InternalEvent::VoiceAnalyzed {
+                id,
+                chat,
+                seconds,
+                waveform,
+            } => {
+                self.sink.emit(&OutEvent::VoiceAnalyzed {
+                    id,
+                    chat,
+                    seconds,
+                    waveform,
+                });
+            }
         }
     }
 
@@ -1419,7 +1660,11 @@ impl Worker {
                     tokio::spawn(async move {
                         let _ = client
                             .resync_app_state(
-                                [whatsapp_rust::WAPatchName::CriticalUnblockLow],
+                                [
+                                    whatsapp_rust::WAPatchName::CriticalUnblockLow,
+                                    whatsapp_rust::WAPatchName::RegularLow,
+                                    whatsapp_rust::WAPatchName::RegularHigh,
+                                ],
                                 whatsapp_rust::AppStateResyncMode::Snapshot,
                             )
                             .await;
@@ -1470,11 +1715,17 @@ impl Worker {
                 let kind = match receipt.r#type {
                     ReceiptType::Delivered | ReceiptType::Inactive => Some("delivered"),
                     ReceiptType::Read | ReceiptType::Played => Some("read"),
-                    ReceiptType::ReadSelf | ReceiptType::PlayedSelf => {
+                    ReceiptType::ReadSelf => {
                         for id in &receipt.message_ids {
                             self.read_self_ids.insert(id.to_string());
                         }
                         Some("read_self")
+                    }
+                    ReceiptType::PlayedSelf => {
+                        for id in &receipt.message_ids {
+                            self.read_self_ids.insert(id.to_string());
+                        }
+                        Some("played_self")
                     }
                     _ => None,
                 };
@@ -1483,6 +1734,7 @@ impl Worker {
                         chat,
                         message_ids: receipt.message_ids.iter().map(|id| id.to_string()).collect(),
                         kind: kind.to_owned(),
+                        until: None,
                     });
                 }
             }
@@ -1513,8 +1765,57 @@ impl Worker {
                         chat,
                         message_ids: Vec::new(),
                         kind: "read_self".to_owned(),
+                        until: (through > 0).then_some(through),
                     });
                 }
+            }
+            E::MuteUpdate(update) => {
+                if update.jid.is_lid()
+                    && !self.lid_to_pn.contains_key(update.jid.user_base())
+                    && let Some(client) = self.client.clone()
+                    && let Ok(Some(entry)) = client.get_lid_pn_entry(&update.jid).await
+                {
+                    self.learn_lid_user(&entry.lid, &entry.phone_number);
+                }
+                let chat = self.canonical(&update.jid);
+                if chat.ends_with("@newsletter") {
+                    return;
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let muted = if update.action.muted.unwrap_or(false) {
+                    let raw = update.action.mute_end_timestamp.unwrap_or(0);
+                    let until = if raw > 100_000_000_000 {
+                        raw / 1000
+                    } else {
+                        raw.max(0)
+                    };
+                    until == 0 || until > now
+                } else {
+                    false
+                };
+                self.sink.emit(&OutEvent::ChatFlags {
+                    chat,
+                    muted: Some(muted),
+                    archived: None,
+                });
+            }
+            E::ArchiveUpdate(update) => {
+                if update.jid.is_lid()
+                    && !self.lid_to_pn.contains_key(update.jid.user_base())
+                    && let Some(client) = self.client.clone()
+                    && let Ok(Some(entry)) = client.get_lid_pn_entry(&update.jid).await
+                {
+                    self.learn_lid_user(&entry.lid, &entry.phone_number);
+                }
+                let chat = self.canonical(&update.jid);
+                self.sink.emit(&OutEvent::ChatFlags {
+                    chat,
+                    muted: None,
+                    archived: Some(update.action.archived.unwrap_or(false)),
+                });
             }
             E::ChatPresence(p) => {
                 let sender = self.canonical(&p.source.sender);
@@ -1810,6 +2111,23 @@ impl Worker {
                     .max(normalize_unix_ts(conv.last_msg_timestamp.unwrap_or(0)));
                 (ts > 0).then_some(ts)
             };
+            let now_ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let muted = conv.mute_end_time.map(|end| {
+                if end == 0 {
+                    false
+                } else {
+                    let raw = end as i64;
+                    let until = if raw > 100_000_000_000 {
+                        raw / 1000
+                    } else {
+                        raw.max(0)
+                    };
+                    until == 0 || until > now_ts
+                }
+            });
             batch_chats.push(BatchChat {
                 jid: chat.clone(),
                 name,
@@ -1820,6 +2138,7 @@ impl Worker {
                 } else {
                     conv.unread_count.map(|u| u as i64)
                 },
+                muted,
             });
             batch_messages.extend(conv_messages);
         }
@@ -2155,6 +2474,9 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_enc_sha256: b64(img.file_enc_sha256.as_deref()),
             file_length: img.file_length,
             thumbnail: b64(img.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())),
+            ptt: None,
+            seconds: None,
+            waveform: None,
         };
         return Some(MediaInfo {
             kind: "image".to_owned(),
@@ -2184,6 +2506,9 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_enc_sha256: b64(doc.file_enc_sha256.as_deref()),
             file_length: doc.file_length,
             thumbnail: b64(doc.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())),
+            ptt: None,
+            seconds: None,
+            waveform: None,
         };
         return Some(MediaInfo {
             kind: "document".to_owned(),
@@ -2208,6 +2533,9 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_enc_sha256: b64(vid.file_enc_sha256.as_deref()),
             file_length: vid.file_length,
             thumbnail: b64(vid.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())),
+            ptt: None,
+            seconds: None,
+            waveform: None,
         };
         return Some(MediaInfo {
             kind: "video".to_owned(),
@@ -2228,6 +2556,9 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_enc_sha256: b64(stk.file_enc_sha256.as_deref()),
             file_length: stk.file_length,
             thumbnail: None,
+            ptt: None,
+            seconds: None,
+            waveform: None,
         };
         return Some(MediaInfo {
             kind: "sticker".to_owned(),
@@ -2248,6 +2579,9 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_enc_sha256: b64(aud.file_enc_sha256.as_deref()),
             file_length: aud.file_length,
             thumbnail: None,
+            ptt: Some(aud.ptt.unwrap_or(false)),
+            seconds: aud.seconds.filter(|&s| s > 0),
+            waveform: aud.waveform.clone().filter(|w| !w.is_empty()),
         };
         return Some(MediaInfo {
             kind: "audio".to_owned(),

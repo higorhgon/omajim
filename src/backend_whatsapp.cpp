@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeDatabase>
@@ -61,6 +62,9 @@ void Backend::ensureWhatsAppClient() {
     connect(m_wa.get(), &WhatsAppClient::historyBatchReceived, this, &Backend::handleWhatsAppHistoryBatch);
     connect(m_wa.get(), &WhatsAppClient::lidMappingReceived, this, &Backend::handleWhatsAppLidMapping);
     connect(m_wa.get(), &WhatsAppClient::previewReady, this, &Backend::handleWhatsAppPreviewReady);
+    connect(m_wa.get(), &WhatsAppClient::voiceStateChanged, this, &Backend::handleWhatsAppVoiceState);
+    connect(m_wa.get(), &WhatsAppClient::voiceAnalyzed, this, &Backend::handleWhatsAppVoiceAnalyzed);
+    connect(m_wa.get(), &WhatsAppClient::chatFlagsChanged, this, &Backend::handleWhatsAppChatFlags);
 }
 
 void Backend::startWhatsAppPairing() {
@@ -239,11 +243,14 @@ void Backend::handleWhatsAppHistoryBatch(const QVariantList &contacts, const QVa
     }
     for (const QVariant &v : chats) {
         const QVariantMap c = v.toMap();
-        handleWhatsAppChat(c.value(QStringLiteral("jid")).toString(),
+        const QString jid = c.value(QStringLiteral("jid")).toString();
+        handleWhatsAppChat(jid,
                            c.value(QStringLiteral("name")).toString(),
                            c.value(QStringLiteral("is_group")).toBool(),
                            c.value(QStringLiteral("last_activity")).toLongLong(),
                            c.value(QStringLiteral("unread")).toInt());
+        if (c.contains(QStringLiteral("muted")))
+            handleWhatsAppChatFlags(jid, c.value(QStringLiteral("muted")).toBool() ? 1 : 0, -1);
     }
     m_history.commitBatch();
     m_contacts.endBatch();
@@ -385,9 +392,47 @@ void Backend::handleWhatsAppChat(const QString &jid, const QString &name, bool i
         m_history.setChatOpen(bare, false);
         m_contacts.setOpen(bare, false);
     }
-    if (unread > 0 && lastActivity > 0 && bare != m_currentChat) {
+    if (unread > 0 && last.id != 0 && !last.outgoing && lastActivity > 0 && bare != m_currentChat) {
         m_contacts.setUnread(bare, unread);
         m_history.setUnread(bare, unread);
+    }
+}
+
+void Backend::handleWhatsAppChatFlags(const QString &chat, int muted, int archived) {
+    QString bare = normalizedJid(chat);
+    if (bare.isEmpty())
+        return;
+    if (bare.endsWith(QLatin1String("@lid")) && m_waLidToPn.contains(bare))
+        bare = m_waLidToPn.value(bare);
+
+    QStringList peers{bare};
+    if (bare.endsWith(QLatin1String("@s.whatsapp.net"))) {
+        const QString user = bare.left(bare.indexOf(QLatin1Char('@')));
+        if (user.startsWith(QLatin1String("55"))) {
+            QString sibling;
+            if (user.size() == 13 && user.at(4) == QLatin1Char('9'))
+                sibling = user.left(4) + user.mid(5) + QStringLiteral("@s.whatsapp.net");
+            else if (user.size() == 12)
+                sibling = user.left(4) + QLatin1Char('9') + user.mid(4) + QStringLiteral("@s.whatsapp.net");
+            if (!sibling.isEmpty() && !peers.contains(sibling))
+                peers << sibling;
+        }
+    }
+
+    for (const QString &peer : peers) {
+        if (!m_contacts.contains(peer) && peer != bare)
+            continue;
+        if (muted >= 0) {
+            const bool isMuted = (muted == 1);
+            m_history.setMuted(peer, isMuted);
+            m_contacts.setMuted(peer, isMuted);
+        }
+        if (archived == 1) {
+            clearUnread(peer);
+            m_waUnreadIds.remove(peer);
+            m_history.setChatOpen(peer, false);
+            m_contacts.setOpen(peer, false);
+        }
     }
 }
 
@@ -504,9 +549,12 @@ void Backend::handleWhatsAppMessage(const QVariantMap &msg) {
 
     if (m_history.contains(chat, id, id, body)) {
         const bool upgradeSender = isGroup && !outgoing && sender.contains(QLatin1Char('@'));
-        const bool upgradeThumb = !media.isEmpty()
-            && media.value(QStringLiteral("media_json")).toString().contains(QLatin1String("\"thumbnail\""));
-        if (upgradeSender || upgradeThumb) {
+        const QString mediaJson = media.value(QStringLiteral("media_json")).toString();
+        const bool upgradeMedia = !media.isEmpty()
+            && (mediaJson.contains(QLatin1String("\"thumbnail\""))
+                || mediaJson.contains(QLatin1String("\"waveform\""))
+                || mediaJson.contains(QLatin1String("\"seconds\"")));
+        if (upgradeSender || upgradeMedia) {
             const HistoryEntry existing = m_history.findByAnyId(chat, id);
             if (existing.id != 0) {
                 if (upgradeSender && !existing.sender.contains(QLatin1Char('@'))) {
@@ -514,8 +562,12 @@ void Backend::handleWhatsAppMessage(const QVariantMap &msg) {
                     if (chat == m_currentChat)
                         m_reloadCurrentChat = true;
                 }
-                if (upgradeThumb && !existing.url.contains(QLatin1String("\"thumbnail\""))) {
-                    const QString newUrl = QStringLiteral("wa-media:") + media.value(QStringLiteral("media_json")).toString();
+                const bool needsMedia = upgradeMedia
+                    && ((mediaJson.contains(QLatin1String("\"thumbnail\"")) && !existing.url.contains(QLatin1String("\"thumbnail\"")))
+                        || (mediaJson.contains(QLatin1String("\"waveform\"")) && !existing.url.contains(QLatin1String("\"waveform\"")))
+                        || (mediaJson.contains(QLatin1String("\"seconds\"")) && !existing.url.contains(QLatin1String("\"seconds\""))));
+                if (needsMedia) {
+                    const QString newUrl = QStringLiteral("wa-media:") + mediaJson;
                     m_history.setLink(existing.id, newUrl, id);
                     if (chat == m_currentChat) {
                         m_messages.setLink(existing.id, newUrl, id);
@@ -639,30 +691,92 @@ void Backend::handleWhatsAppReaction(const QString &chat, const QString &message
 }
 
 void Backend::handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
-                                    const QString &kind) {
-    const QString bare = normalizedJid(chat);
-    if (kind == QLatin1String("read_self")) {
-        clearUnread(bare);
-        m_waUnreadIds.remove(bare);
+                                    const QString &kind, qint64 until) {
+    QString bare = normalizedJid(chat);
+    if (m_waLidToPn.contains(bare))
+        bare = m_waLidToPn.value(bare);
+
+    // Build list of candidate peers (exact JID + Brazilian 8/9-digit sibling if present).
+    QStringList peers{bare};
+    if (bare.endsWith(QLatin1String("@s.whatsapp.net"))) {
+        const QString user = bare.left(bare.indexOf(QLatin1Char('@')));
+        if (user.startsWith(QLatin1String("55"))) {
+            QString sibling;
+            if (user.size() == 13 && user.at(4) == QLatin1Char('9'))
+                sibling = user.left(4) + user.mid(5) + QStringLiteral("@s.whatsapp.net");
+            else if (user.size() == 12)
+                sibling = user.left(4) + QLatin1Char('9') + user.mid(4) + QStringLiteral("@s.whatsapp.net");
+            if (!sibling.isEmpty() && !peers.contains(sibling))
+                peers << sibling;
+        }
+    }
+
+    if (kind == QLatin1String("read_self") || kind == QLatin1String("played_self")) {
+        for (const QString &peer : peers) {
+            if (kind == QLatin1String("played_self")) {
+                for (const QString &id : messageIds) {
+                    const HistoryEntry entry = m_history.findByAnyId(peer, id);
+                    if (entry.id != 0)
+                        markVoicePlayedLocal(entry.id, false);
+                }
+            }
+            const HistoryEntry last = m_history.lastLine(peer);
+            bool shouldClear = (last.id == 0 || last.outgoing);
+            if (!shouldClear && !messageIds.isEmpty()) {
+                if (messageIds.contains(last.xmppId) || messageIds.contains(last.archiveId)) {
+                    shouldClear = true;
+                } else {
+                    for (const QString &id : messageIds) {
+                        const HistoryEntry readMsg = m_history.findByAnyId(peer, id);
+                        if (readMsg.id != 0 && readMsg.stamp >= last.stamp) {
+                            shouldClear = true;
+                            break;
+                        }
+                    }
+                }
+            } else if (!shouldClear && until > 0) {
+                if (last.stamp.toSecsSinceEpoch() <= until + 2)
+                    shouldClear = true;
+            } else if (!shouldClear && messageIds.isEmpty() && until <= 0) {
+                shouldClear = true;
+            }
+            if (shouldClear) {
+                clearUnread(peer);
+                m_waUnreadIds.remove(peer);
+            }
+        }
         return;
     }
+
     for (const QString &id : messageIds) {
         if (kind == QLatin1String("read")) {
-            QDateTime upto = m_history.markReadUpTo(bare, id);
-            if (upto.isValid()) {
-                if (bare == m_currentChat)
-                    m_messages.markReadUpTo(upto);
-            } else if (!m_currentChat.isEmpty() && bare != m_currentChat) {
-                upto = m_history.markReadUpTo(m_currentChat, id);
+            bool marked = false;
+            for (const QString &peer : peers) {
+                const QDateTime upto = m_history.markReadUpTo(peer, id);
+                if (upto.isValid()) {
+                    if (peer == m_currentChat)
+                        m_messages.markReadUpTo(upto);
+                    marked = true;
+                    break;
+                }
+            }
+            if (!marked && !m_currentChat.isEmpty() && !peers.contains(m_currentChat)) {
+                const QDateTime upto = m_history.markReadUpTo(m_currentChat, id);
                 if (upto.isValid())
                     m_messages.markReadUpTo(upto);
             }
         } else {
-            if (m_history.markDelivered(bare, id)) {
-                if (bare == m_currentChat)
-                    m_messages.markDelivered(id);
-            } else if (!m_currentChat.isEmpty() && bare != m_currentChat
-                       && m_history.markDelivered(m_currentChat, id)) {
+            bool marked = false;
+            for (const QString &peer : peers) {
+                if (m_history.markDelivered(peer, id)) {
+                    if (peer == m_currentChat)
+                        m_messages.markDelivered(id);
+                    marked = true;
+                    break;
+                }
+            }
+            if (!marked && !m_currentChat.isEmpty() && !peers.contains(m_currentChat)
+                && m_history.markDelivered(m_currentChat, id)) {
                 m_messages.markDelivered(id);
             }
         }
@@ -759,6 +873,7 @@ void Backend::handleWhatsAppMediaDownloaded(const QString &id, const QString &ch
                                             const QString &path, bool ok, const QString &error) {
     Q_UNUSED(chat);
     const qint64 histId = m_waDownloads.take(id);
+    const bool silent = m_waSilentDownloads.remove(id);
     if (histId == 0)
         return;
     if (ok) {
@@ -767,11 +882,243 @@ void Backend::handleWhatsAppMediaDownloaded(const QString &id, const QString &ch
         const HistoryEntry updated = m_history.byId(histId);
         if (updated.id != 0 && updated.peer == m_currentChat)
             ensurePreview(updated);
+        if (m_waAutoPlayVoiceId == histId) {
+            m_waAutoPlayVoiceId = 0;
+            toggleVoice(histId);
+        }
     } else {
-        updateTransfer(histId, QStringLiteral("failed"), {});
-        if (!error.isEmpty())
+        const bool wantedPlay = (m_waAutoPlayVoiceId == histId);
+        if (wantedPlay)
+            m_waAutoPlayVoiceId = 0;
+        updateTransfer(histId, silent && !wantedPlay ? QStringLiteral("remote") : QStringLiteral("failed"), {});
+        if ((!silent || wantedPlay) && !error.isEmpty())
             setError(tr("Media download failed: %1").arg(error));
     }
+}
+
+void Backend::downloadWhatsAppVoice(qint64 messageId, bool silent) {
+    if (!m_wa || m_waState != QLatin1String("connected"))
+        return;
+    const HistoryEntry entry = m_history.byId(messageId);
+    if (entry.id == 0 || !entry.url.startsWith(QLatin1String("wa-media:")))
+        return;
+    if (m_waDownloads.contains(entry.xmppId)) {
+        if (!silent)
+            m_waSilentDownloads.remove(entry.xmppId);
+        return;
+    }
+    const QString voiceDir = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/voice");
+    if (!QDir().mkpath(voiceDir))
+        return;
+    const QString hash = QString::fromLatin1(
+        QCryptographicHash::hash(entry.url.toUtf8(), QCryptographicHash::Sha1).toHex());
+    const QString path = QDir(voiceDir).filePath(hash + QStringLiteral(".ogg"));
+    if (QFileInfo::exists(path)) {
+        updateTransfer(messageId, QStringLiteral("done"), path);
+        const HistoryEntry updated = m_history.byId(messageId);
+        if (updated.id != 0 && updated.peer == m_currentChat)
+            ensurePreview(updated);
+        if (m_waAutoPlayVoiceId == messageId) {
+            m_waAutoPlayVoiceId = 0;
+            toggleVoice(messageId);
+        }
+        return;
+    }
+    const QString mediaJson = entry.url.mid(9);
+    const QString participant = m_rooms.contains(entry.peer) ? entry.sender : QString();
+    m_waDownloads.insert(entry.xmppId, messageId);
+    if (silent)
+        m_waSilentDownloads.insert(entry.xmppId);
+    updateTransfer(messageId, QStringLiteral("downloading"), path);
+    m_wa->downloadMedia(entry.xmppId, entry.peer, mediaJson, path, entry.outgoing, participant);
+}
+
+void Backend::toggleVoice(qint64 messageId) {
+    if (!m_wa)
+        return;
+    const HistoryEntry entry = m_history.byId(messageId);
+    if (entry.id == 0 || !entry.url.startsWith(QLatin1String("wa-media:")))
+        return;
+    const QString key = QString::number(messageId);
+    if (!entry.filePath.isEmpty() && entry.state == QLatin1String("done") && QFileInfo::exists(entry.filePath)) {
+        if (!entry.outgoing && !isVoicePlayed(messageId))
+            markVoicePlayedLocal(messageId, true);
+        if (m_playingVoiceId != key) {
+            m_playingVoiceId = key;
+            m_playingVoiceState = QStringLiteral("loading");
+            m_playingVoicePosMs = 0;
+            emit voicePlaybackChanged();
+        }
+        m_wa->playVoice(key, entry.filePath, m_voiceSpeed);
+        return;
+    }
+    m_waAutoPlayVoiceId = messageId;
+    downloadWhatsAppVoice(messageId, false);
+}
+
+void Backend::seekVoice(qint64 messageId, double fraction) {
+    if (!m_wa)
+        return;
+    const HistoryEntry entry = m_history.byId(messageId);
+    if (entry.id == 0 || entry.filePath.isEmpty() || !QFileInfo::exists(entry.filePath))
+        return;
+    if (!entry.outgoing && !isVoicePlayed(messageId))
+        markVoicePlayedLocal(messageId, true);
+    const QString key = QString::number(messageId);
+    const double clamped = std::clamp(fraction, 0.0, 1.0);
+    m_playingVoiceId = key;
+    if (m_playingVoiceDurMs > 0)
+        m_playingVoicePosMs = qint64(clamped * double(m_playingVoiceDurMs));
+    emit voicePlaybackChanged();
+    m_wa->seekVoice(key, entry.filePath, clamped, m_voiceSpeed);
+}
+
+void Backend::cycleVoiceSpeed() {
+    if (m_voiceSpeed < 1.25)
+        m_voiceSpeed = 1.5;
+    else if (m_voiceSpeed < 1.75)
+        m_voiceSpeed = 2.0;
+    else
+        m_voiceSpeed = 1.0;
+    m_settings.setValue("ui/voiceSpeed", m_voiceSpeed);
+    if (m_wa)
+        m_wa->setVoiceSpeed(m_voiceSpeed);
+    emit voicePlaybackChanged();
+}
+
+void Backend::stopVoice() {
+    if (m_wa)
+        m_wa->stopVoice();
+    if (!m_playingVoiceId.isEmpty() || m_playingVoiceState != QLatin1String("idle")) {
+        m_playingVoiceId.clear();
+        m_playingVoiceState = QStringLiteral("idle");
+        m_playingVoicePosMs = 0;
+        m_playingVoiceDurMs = 0;
+        emit voicePlaybackChanged();
+    }
+}
+
+bool Backend::isVoicePlayed(qint64 messageId) const {
+    if (m_waPlayedVoiceIds.contains(messageId))
+        return true;
+    const HistoryEntry entry = m_messages.entry(messageId);
+    if (entry.id != 0 && entry.url.contains(QLatin1String("\"played\":true")))
+        return true;
+    return false;
+}
+
+void Backend::markVoicePlayedLocal(qint64 messageId, bool sendReceipt) {
+    if (messageId == 0)
+        return;
+    m_waPlayedVoiceIds.insert(messageId);
+    const HistoryEntry entry = m_history.byId(messageId);
+    if (entry.id != 0 && entry.url.startsWith(QLatin1String("wa-media:"))) {
+        QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(9).toUtf8()).object();
+        if (!obj.value(QStringLiteral("played")).toBool()) {
+            obj.insert(QStringLiteral("played"), true);
+            const QString updatedUrl = QStringLiteral("wa-media:")
+                + QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+            m_history.setLink(entry.id, updatedUrl, entry.xmppId);
+            if (entry.peer == m_currentChat)
+                m_messages.setLink(entry.id, updatedUrl, entry.xmppId);
+        }
+        if (sendReceipt && m_wa && m_waState == QLatin1String("connected") && !entry.outgoing && !entry.xmppId.isEmpty()) {
+            const QString sender = m_rooms.contains(entry.peer) ? entry.sender : QString();
+            m_wa->markPlayed(entry.peer, entry.xmppId, sender);
+        }
+    }
+    ++m_voiceRevision;
+    emit voiceRevisionChanged();
+}
+
+void Backend::handleWhatsAppVoiceState(const QString &id, const QString &state, qint64 positionMs,
+                                       qint64 durationMs, double speed, const QVariantList &waveform) {
+    Q_UNUSED(speed);
+    const qint64 histId = id.toLongLong();
+    if (!waveform.isEmpty() && histId != 0) {
+        const HistoryEntry entry = m_history.byId(histId);
+        if (entry.id != 0 && entry.url.startsWith(QLatin1String("wa-media:"))
+            && !entry.url.contains(QLatin1String("\"waveform\""))) {
+            QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(9).toUtf8()).object();
+            QJsonArray arr;
+            for (const QVariant &v : waveform)
+                arr.append(v.toInt());
+            obj.insert(QStringLiteral("waveform"), arr);
+            if (durationMs > 0 && !obj.contains(QStringLiteral("seconds")))
+                obj.insert(QStringLiteral("seconds"), qMax(1, int(qRound(double(durationMs) / 1000.0))));
+            const QString newUrl = QStringLiteral("wa-media:")
+                + QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+            m_history.setLink(entry.id, newUrl, entry.xmppId);
+            if (entry.peer == m_currentChat)
+                m_messages.setLink(entry.id, newUrl, entry.xmppId);
+            ++m_voiceRevision;
+            emit voiceRevisionChanged();
+        }
+    }
+    if (state == QLatin1String("finished")) {
+        m_playingVoiceId.clear();
+        m_playingVoiceState = QStringLiteral("idle");
+        m_playingVoicePosMs = 0;
+        m_playingVoiceDurMs = durationMs;
+        emit voicePlaybackChanged();
+        // Auto-advance to the next consecutive incoming unplayed voice message (as in ZapFast).
+        if (histId != 0 && !m_currentChat.isEmpty()) {
+            const auto &entries = m_messages.entries();
+            for (int i = 0; i + 1 < entries.size(); ++i) {
+                if (entries.at(i).id == histId) {
+                    const HistoryEntry &next = entries.at(i + 1);
+                    if (!next.outgoing && next.kind == QLatin1String("file")
+                        && next.url.startsWith(QLatin1String("wa-media:"))
+                        && next.url.contains(QLatin1String("\"kind\":\"audio\""))
+                        && !isVoicePlayed(next.id)) {
+                        toggleVoice(next.id);
+                    }
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    if (state == QLatin1String("idle")) {
+        if (m_playingVoiceId == id) {
+            m_playingVoiceId.clear();
+            m_playingVoiceState = QStringLiteral("idle");
+            m_playingVoicePosMs = 0;
+            m_playingVoiceDurMs = 0;
+            emit voicePlaybackChanged();
+        }
+        return;
+    }
+    m_playingVoiceId = id;
+    m_playingVoiceState = state;
+    m_playingVoicePosMs = positionMs;
+    m_playingVoiceDurMs = durationMs;
+    emit voicePlaybackChanged();
+}
+
+void Backend::handleWhatsAppVoiceAnalyzed(const QString &id, const QString &chat, int seconds,
+                                          const QVariantList &waveform) {
+    m_waVoiceAnalyzing.remove(id);
+    if (waveform.isEmpty())
+        return;
+    const QString bare = normalizedJid(chat);
+    const HistoryEntry entry = m_history.findByAnyId(bare, id);
+    if (entry.id == 0 || !entry.url.startsWith(QLatin1String("wa-media:")))
+        return;
+    QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(9).toUtf8()).object();
+    QJsonArray arr;
+    for (const QVariant &v : waveform)
+        arr.append(v.toInt());
+    obj.insert(QStringLiteral("waveform"), arr);
+    if (seconds > 0)
+        obj.insert(QStringLiteral("seconds"), seconds);
+    const QString newUrl = QStringLiteral("wa-media:")
+        + QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    m_history.setLink(entry.id, newUrl, entry.xmppId);
+    if (bare == m_currentChat)
+        m_messages.setLink(entry.id, newUrl, entry.xmppId);
+    ++m_voiceRevision;
+    emit voiceRevisionChanged();
 }
 
 void Backend::handleWhatsAppGroupParticipants(const QString &chat, const QString &subject,
@@ -874,8 +1221,9 @@ void Backend::downloadWhatsAppFile(qint64 messageId) {
     const QString suggested = Files::safeFileName(entry.body.isEmpty() ? QStringLiteral("file") : entry.body);
     const QString path = Files::uniquePath(directory, suggested);
     const QString mediaJson = entry.url.mid(9); // strip "wa-media:"
+    const QString participant = m_rooms.contains(entry.peer) ? entry.sender : QString();
 
     m_waDownloads.insert(entry.xmppId, messageId);
     updateTransfer(messageId, QStringLiteral("downloading"), path);
-    m_wa->downloadMedia(entry.xmppId, entry.peer, mediaJson, path);
+    m_wa->downloadMedia(entry.xmppId, entry.peer, mediaJson, path, entry.outgoing, participant);
 }

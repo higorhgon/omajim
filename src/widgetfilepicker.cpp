@@ -13,6 +13,12 @@ void WidgetFilePicker::openFile(const QString &title) {
     });
 }
 
+void WidgetFilePicker::openFiles(const QString &title) {
+    QTimer::singleShot(0, this, [this, title] {
+        emit pickedMultiple(QFileDialog::getOpenFileNames(nullptr, title));
+    });
+}
+
 void WidgetFilePicker::saveFile(const QString &title, const QString &suggestedName) {
     QTimer::singleShot(0, this, [this, title, suggestedName] {
         const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);

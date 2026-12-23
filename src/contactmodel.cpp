@@ -22,6 +22,7 @@ QVariant ContactModel::data(const QModelIndex &index, int role) const {
     case PresenceRole: return contact.presence;
     case StatusTextRole: return contact.statusText;
     case UnreadRole: return contact.unread;
+    case MutedRole: return contact.muted;
     case AvatarRole: return contact.avatar;
     case IsRoomRole: return contact.isRoom;
     case LastActivityRole: return contact.lastActivity.toLocalTime();
@@ -37,7 +38,7 @@ QVariant ContactModel::data(const QModelIndex &index, int role) const {
 
 QHash<int, QByteArray> ContactModel::roleNames() const {
     return {{JidRole, "jid"}, {NameRole, "name"}, {PresenceRole, "presence"},
-            {StatusTextRole, "statusText"}, {UnreadRole, "unread"}, {AvatarRole, "avatar"}, {IsRoomRole, "isRoom"}, {AliasRole, "alias"}, {RosterNameRole, "rosterName"},
+            {StatusTextRole, "statusText"}, {UnreadRole, "unread"}, {MutedRole, "muted"}, {AvatarRole, "avatar"}, {IsRoomRole, "isRoom"}, {AliasRole, "alias"}, {RosterNameRole, "rosterName"},
             {LastActivityRole, "lastActivity"}, {LastMessageRole, "lastMessage"}, {LastOutgoingRole, "lastOutgoing"},
             {GroupRole, "group"}, {DraftRole, "draft"}};
 }
@@ -59,8 +60,10 @@ void ContactModel::setFilter(const QString &filter) {
 
 int ContactModel::totalUnread() const {
     int total = 0;
-    for (const Contact &contact : m_contacts)
-        total += contact.unread;
+    for (const Contact &contact : m_contacts) {
+        if (!contact.muted)
+            total += contact.unread;
+    }
     return total;
 }
 
@@ -291,6 +294,16 @@ void ContactModel::clearUnread(const QString &jid) {
     it->unread = 0;
     refreshRow(jid);
     emit totalUnreadChanged();
+}
+
+void ContactModel::setMuted(const QString &jid, bool muted) {
+    auto it = m_contacts.find(jid);
+    if (it == m_contacts.end() || it->muted == muted)
+        return;
+    it->muted = muted;
+    refreshRow(jid);
+    if (it->unread > 0)
+        emit totalUnreadChanged();
 }
 
 QString ContactModel::jidAt(int row) const {

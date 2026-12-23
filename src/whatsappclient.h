@@ -32,11 +32,17 @@ public:
     void sendFile(const QString &clientId, const QString &chat, const QString &path,
                   const QString &caption, bool isImage);
     void downloadMedia(const QString &messageId, const QString &chat, const QString &mediaJson,
-                       const QString &destPath);
+                       const QString &destPath, bool fromMe = false, const QString &sender = {});
     void fetchPreview(const QString &messageId, const QString &chat, const QString &mediaJson,
                       const QString &destPath);
     void sendTyping(const QString &chat, bool composing);
     void markRead(const QString &chat, const QStringList &messageIds, const QString &sender = {});
+    void markPlayed(const QString &chat, const QString &messageId, const QString &sender = {});
+    void playVoice(const QString &id, const QString &path, double speed);
+    void seekVoice(const QString &id, const QString &path, double fraction, double speed);
+    void setVoiceSpeed(double speed);
+    void stopVoice();
+    void analyzeVoice(const QString &id, const QString &chat, const QString &path);
     void fetchAvatar(const QString &jid, const QString &destPath);
     void setPresence(bool available);
     void fetchGroupInfo(const QString &chat);
@@ -55,7 +61,8 @@ signals:
     void messageEdited(const QString &chat, const QString &id, const QString &body);
     void reactionReceived(const QString &chat, const QString &messageId,
                           const QString &sender, const QString &emoji);
-    void receiptReceived(const QString &chat, const QStringList &messageIds, const QString &kind);
+    void receiptReceived(const QString &chat, const QStringList &messageIds, const QString &kind,
+                         qint64 until);
     void typingReceived(const QString &chat, const QString &sender, bool composing);
     void presenceReceived(const QString &jid, bool online, qint64 lastSeen);
     void mediaDownloaded(const QString &id, const QString &chat, const QString &path,
@@ -67,6 +74,12 @@ signals:
                               const QVariantList &messages);
     void lidMappingReceived(const QString &lid, const QString &pn);
     void previewReady(const QString &id, const QString &chat, const QString &path);
+    void voiceStateChanged(const QString &id, const QString &state, qint64 positionMs,
+                           qint64 durationMs, double speed, const QVariantList &waveform);
+    void voiceAnalyzed(const QString &id, const QString &chat, int seconds,
+                       const QVariantList &waveform);
+    // muted / archived: -1 = unchanged, 0 = false, 1 = true.
+    void chatFlagsChanged(const QString &chat, int muted, int archived);
 
 private:
     void sendCommand(const QVariantMap &cmd);
