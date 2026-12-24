@@ -24,6 +24,6 @@
         LIBS += -lws2_32 -luserenv -lbcrypt -lntdll -lcrypt32 -lsecur32 -ladvapi32 -ldsound -lole32
     }
     android {
-        LIBS += -laaudio -llog -ldl -lm
+        LIBS += -laaudio -landroid -llog -ldl -lm
     }
 }

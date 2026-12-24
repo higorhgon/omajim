@@ -43,7 +43,7 @@ jobs:
             set -e
             apt-get update -qq >/dev/null
             apt-get install -y -qq --no-install-recommends \
-                libgl1 libegl1 libfontconfig1 libglib2.0-0t64 dbus-x11 >/dev/null
+                libgl1 libegl1 libfontconfig1 libglib2.0-0t64 libasound2t64 dbus-x11 >/dev/null
             cd /tmp && /d/omajim-*-x86_64.AppImage --appimage-extract >/dev/null
             export HOME=/tmp/casa && mkdir -p "$HOME"
             set +e
