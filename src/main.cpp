@@ -197,6 +197,14 @@ static void playNotificationSound() {
 }
 
 int main(int argc, char *argv[]) {
+    // Set application identity BEFORE constructing QGuiApplication so Qt's
+    // host-portal Registry call registers "omajim" once with the final desktop
+    // ID (avoiding xdg-desktop-portal's "Connection already associated with an
+    // application ID" warning when setDesktopFileName runs after init).
+    QCoreApplication::setApplicationName("omajim");
+    QCoreApplication::setApplicationVersion("1.2.0");
+    QGuiApplication::setDesktopFileName("omajim");
+
     // Omajim draws every control in the Omarchy theme's colors itself; the
     // gtk3 platform theme would only bring GTK's own look and font rules.
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
@@ -215,12 +223,6 @@ int main(int argc, char *argv[]) {
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
     QGuiApplication app(argc, argv);
 #endif
-    app.setApplicationName("omajim");
-    app.setApplicationVersion("1.2.0");
-
-    // Matches the window to omajim.desktop, so the compositor (Wayland app_id)
-    // and the launcher pick up the installed icon.
-    app.setDesktopFileName("omajim");
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     app.setWindowIcon(QIcon(":/widgets/omajim.svg"));
 #else

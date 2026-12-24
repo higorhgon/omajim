@@ -37,4 +37,13 @@ bool isOpenableLink(const QString &url);
 // An image the window can preview, by its file name.
 bool isImageName(const QString &fileName);
 
+// Number of emoji clusters if `text` consists solely of emoji (ignoring
+// whitespace), or 0 if it contains any non-emoji text (matching ZapFast's
+// `only_emoji` jumbo rule for 1..=3 emojis).
+int emojiOnlyCount(const QString &text);
+
+// Wraps inline emoji clusters in HTML text (outside tags/entities) in a
+// sized span so inline emojis match ZapFast's larger visual proportion.
+QString scaleInlineEmojis(const QString &html, int pixelSize);
+
 }

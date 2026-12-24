@@ -466,6 +466,25 @@ void History::setSender(qint64 id, const QString &sender) {
     query.exec();
 }
 
+void History::revoke(qint64 id, const QString &peer, const QString &messageId,
+                     const QString &body, const QString &url) {
+    if (!isOpen() || id == 0)
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("UPDATE messages SET kind = 'text', body = ?, url = ?, file_path = '',"
+                  " file_size = 0, state = '', edited = 0, xhtml = '', smileys = '' WHERE id = ?");
+    query.addBindValue(body);
+    query.addBindValue(url);
+    query.addBindValue(id);
+    query.exec();
+    if (!peer.isEmpty() && !messageId.isEmpty()) {
+        query.prepare("DELETE FROM reactions WHERE peer = ? AND message_id = ?");
+        query.addBindValue(peer);
+        query.addBindValue(messageId);
+        query.exec();
+    }
+}
+
 void History::renameSender(const QString &jid, const QString &name) {
     if (!isOpen() || jid.isEmpty() || name.isEmpty())
         return;

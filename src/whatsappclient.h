@@ -30,7 +30,7 @@ public:
     void sendReaction(const QString &chat, const QString &messageId, bool fromMe,
                       const QString &sender, const QString &emoji);
     void sendFile(const QString &clientId, const QString &chat, const QString &path,
-                  const QString &caption, bool isImage);
+                  const QString &caption, bool isImage, bool isSticker = false);
     void downloadMedia(const QString &messageId, const QString &chat, const QString &mediaJson,
                        const QString &destPath, bool fromMe = false, const QString &sender = {});
     void fetchPreview(const QString &messageId, const QString &chat, const QString &mediaJson,
@@ -47,6 +47,16 @@ public:
     void setPresence(bool available);
     void fetchGroupInfo(const QString &chat);
     void startChat(const QString &phone);
+    void votePoll(const QString &chat, const QString &pollId, const QString &creator,
+                  const QString &secretB64, const QStringList &options,
+                  const QList<int> &selectedIndices);
+    void decryptPollVote(const QString &chat, const QString &pollId, const QString &creator,
+                         const QString &voter, const QString &secretB64, const QStringList &options,
+                         const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
+    void fetchHistory(const QString &chat, const QString &anchorId, bool anchorFromMe,
+                      qint64 anchorTimestamp, int count = 25,
+                      const QString &messageId = {}, bool messageFromMe = false,
+                      const QString &messageSender = {});
 
 signals:
     void statusChanged(const QString &state, const QString &qr, const QString &pairCode,
@@ -59,6 +69,7 @@ signals:
     void messageSent(const QString &clientId, const QString &id, const QString &chat, qint64 stamp);
     void messageFailed(const QString &clientId, const QString &chat, const QString &error);
     void messageEdited(const QString &chat, const QString &id, const QString &body);
+    void messageRevoked(const QString &chat, const QString &id);
     void reactionReceived(const QString &chat, const QString &messageId,
                           const QString &sender, const QString &emoji);
     void receiptReceived(const QString &chat, const QStringList &messageIds, const QString &kind,
@@ -80,6 +91,12 @@ signals:
                        const QVariantList &waveform);
     // muted / archived: -1 = unchanged, 0 = false, 1 = true.
     void chatFlagsChanged(const QString &chat, int muted, int archived);
+    void pollVoteRawReceived(const QString &chat, const QString &pollId, const QString &voter,
+                             const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
+    void pollVoteDecrypted(const QString &chat, const QString &pollId, const QString &voter,
+                           const QList<int> &choices, qint64 stamp);
+    void pollVoted(const QString &chat, const QString &pollId, const QString &voter,
+                   const QList<int> &choices, bool ok, const QString &error);
 
 private:
     void sendCommand(const QVariantMap &cmd);

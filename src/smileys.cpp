@@ -188,6 +188,53 @@ void SmileyStore::removeByCidFromSync(const QString &cid) {
     emit ownChanged();
 }
 
+QString SmileyStore::favoriteShortcutForFile(const QString &path) const {
+    const QString local = path.startsWith(QLatin1String("file:")) ? QUrl(path).toLocalFile() : path;
+    QFile file(local);
+    if (local.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray raw = file.readAll();
+    if (raw.isEmpty())
+        return {};
+    const QString cid = cidOf(raw);
+    for (const Own &own : m_own)
+        if (own.cid == cid)
+            return own.shortcut;
+    return {};
+}
+
+bool SmileyStore::toggleFavoriteFile(const QString &path) {
+    const QString local = path.startsWith(QLatin1String("file:")) ? QUrl(path).toLocalFile() : path;
+    QFile file(local);
+    if (local.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray raw = file.readAll();
+    if (raw.isEmpty())
+        return false;
+    const QString cid = cidOf(raw);
+    for (const Own &own : m_own) {
+        if (own.cid == cid) {
+            remove(own.shortcut);
+            return false;
+        }
+    }
+    if (!store(cid, raw))
+        return false;
+    auto hasShortcut = [this](const QString &s) {
+        return std::any_of(m_own.cbegin(), m_own.cend(), [&](const Own &o) { return o.shortcut == s; });
+    };
+    int n = 1;
+    QString shortcut;
+    do {
+        shortcut = QStringLiteral(":stk%1:").arg(n++);
+    } while (hasShortcut(shortcut));
+    m_own << Own{shortcut, cid};
+    save();
+    emit ownChanged();
+    emit stickerAdded(shortcut, cid);
+    return true;
+}
+
 namespace {
 QPointer<SmileyStore> g_activeImportStore;
 }

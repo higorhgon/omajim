@@ -9,6 +9,7 @@ Rectangle {
     clip: true
 
     readonly property var ui: theme.colors
+    signal aliasRequested(string jid, string alias, string rosterName)
 
     // A day of the conversation, named as its separator names it.
     component DayChip: Rectangle {
@@ -66,11 +67,15 @@ Rectangle {
     }
     function closePopups() {
         let closed = false
-        for (const p of [emojiPicker, participantsPopup, completionPopup]) {
+        for (const p of [emojiPicker, participantsPopup, completionPopup, stickerViewer, mediaViewer]) {
             if (p && p.visible) {
                 p.close()
                 closed = true
             }
+        }
+        if (contactInfoPane.visible) {
+            contactInfoPane.close()
+            closed = true
         }
         return closed
     }
@@ -441,7 +446,10 @@ Rectangle {
     }
 
     ColumnLayout {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: contactInfoPane.visible && !win.compact ? contactInfoDivider.left : parent.right
         visible: backend.currentChat !== ""
         spacing: 0
 
@@ -600,43 +608,70 @@ Rectangle {
                 onClicked: win.closeCompactChat()
             }
 
-            ContactAvatar {
-                implicitWidth: 32
-                implicitHeight: 32
-                jid: backend.currentChat
-                name: backend.currentChatName
-                source: backend.currentChatAvatar
-                presence: backend.currentChatPresence
-                isRoom: backend.currentChatIsRoom
-                ringColor: pane.ui.background
-            }
-            ColumnLayout {
+            ItemDelegate {
+                id: chatHeaderProfile
                 Layout.fillWidth: true
-                spacing: 1
-                Label {
-                    Layout.fillWidth: true
-                    text: backend.currentChatName
-                    color: pane.ui.foreground
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
+                Layout.minimumWidth: 0
+                implicitHeight: 46
+                leftPadding: 4
+                rightPadding: 8
+                topPadding: 0
+                bottomPadding: 0
+                focusPolicy: Qt.NoFocus
+                onClicked: {
+                    if (contactInfoPane.visible && contactInfoPane.targetJid === backend.currentChat)
+                        contactInfoPane.close()
+                    else
+                        contactInfoPane.openFor(backend.currentChat)
                 }
-                // A room shows its subject, or whether we're in it; a person
-                // their status, or that they're typing.
-                Label {
-                    Layout.fillWidth: true
-                    text: backend.currentChatIsRoom
-                          ? (backend.currentChatStatusText !== "" ? backend.currentChatStatusText
-                             : backend.currentChatPresence === "online" ? qsTr("Group chat") : qsTr("Not in the room"))
-                          : backend.currentChatTyping ? qsTr("typing…")
-                          : [win.presenceLabel(backend.currentChatPresence),
-                             // "today", "yesterday" move on at midnight.
-                             (backend.today, translator.language, backend.currentChatLastSeen),
-                             backend.currentChatStatusText].filter(part => part !== "").join(" — ")
-                    color: backend.currentChatTyping && !backend.currentChatIsRoom ? pane.ui.accent : pane.ui.muted
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
+                background: Rectangle {
+                    radius: theme.radius
+                    color: chatHeaderProfile.hovered ? pane.ui.hover : "transparent"
                 }
+                contentItem: RowLayout {
+                    spacing: win.compact ? 8 : 12
+                    ContactAvatar {
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        jid: backend.currentChat
+                        name: backend.currentChatName
+                        source: backend.currentChatAvatar
+                        presence: backend.currentChatPresence
+                        isRoom: backend.currentChatIsRoom
+                        ringColor: chatHeaderProfile.hovered ? pane.ui.hover : pane.ui.background
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 1
+                        Label {
+                            Layout.fillWidth: true
+                            text: backend.currentChatName
+                            color: pane.ui.foreground
+                            font.pixelSize: 15
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        // A room shows its subject, or whether we're in it; a person
+                        // their status, or that they're typing.
+                        Label {
+                            Layout.fillWidth: true
+                            text: backend.currentChatIsRoom
+                                  ? (backend.currentChatStatusText !== "" ? backend.currentChatStatusText
+                                     : backend.currentChatPresence === "online" ? qsTr("Group chat") : qsTr("Not in the room"))
+                                  : backend.currentChatTyping ? qsTr("typing…")
+                                  : [win.presenceLabel(backend.currentChatPresence),
+                                     // "today", "yesterday" move on at midnight.
+                                     (backend.today, translator.language, backend.currentChatLastSeen),
+                                     backend.currentChatStatusText].filter(part => part !== "").join(" — ")
+                            color: backend.currentChatTyping && !backend.currentChatIsRoom ? pane.ui.accent : pane.ui.muted
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
             AppButton {
                 id: peopleButton
@@ -649,6 +684,8 @@ Rectangle {
                 RoomPanel {
                     id: participantsPopup
                     onMentioned: nickname => pane.mention(nickname)
+                    onContactInfoRequested: jid => contactInfoPane.openFor(jid)
+                    onPhotoViewRequested: (title, imageUrl, localPath) => mediaViewer.openSingleImage(title, imageUrl, localPath)
                     y: parent.height + 4
                     x: parent.width - width
                 }
@@ -822,6 +859,21 @@ Rectangle {
             // A smiley of a message, to keep as ours.
             function addToSmileys(path, shortcut) {
                 newSmileyDialog.offer(path, shortcut)
+            }
+
+            // Enlarged sticker card over the chat (as in ZapFast).
+            function openStickerViewer(info) {
+                stickerViewer.openFor(info)
+            }
+
+            // Full-window image & video lightbox with filmstrip (as in ZapFast).
+            function openMediaViewer(messageId) {
+                mediaViewer.openFor(messageId)
+            }
+
+            // Poll vote breakdown modal (as in ZapFast).
+            function openPollVotes(messageId) {
+                pollVotesDialog.openFor(messageId)
             }
 
             // The pointer, in this view's coordinates, moved while selecting
@@ -1684,6 +1736,451 @@ Rectangle {
         }
     }
 
+    // Right-hand "Contact info" / "Group info" sidebar modeled after ZapFast.
+    Rectangle {
+        id: contactInfoDivider
+        visible: contactInfoPane.visible && !win.compact
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: contactInfoPane.left
+        width: 1
+        color: pane.ui.border
+        z: 5
+    }
+
+    Rectangle {
+        id: contactInfoPane
+        property string targetJid: ""
+        property var details: ({})
+        property bool copiedFeedback: false
+        visible: targetJid !== "" && backend.currentChat !== ""
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        width: win.compact ? parent.width : Math.min(320, Math.max(260, parent.width * 0.36))
+        color: pane.ui.panel
+        z: 6
+
+        function openFor(jid) {
+            if (!jid || jid === "")
+                return
+            targetJid = jid
+            copiedFeedback = false
+            refresh()
+            if (backend.protocol === "whatsapp" && (!details.avatar || details.avatar === ""))
+                backend.requestAvatar(jid)
+        }
+        function close() {
+            targetJid = ""
+            copiedFeedback = false
+        }
+        function refresh() {
+            if (targetJid !== "")
+                details = backend.contactDetails(targetJid)
+        }
+
+        Timer {
+            id: copiedTimer
+            interval: 2000
+            onTriggered: contactInfoPane.copiedFeedback = false
+        }
+
+        Connections {
+            target: backend
+            function onCurrentChatChanged() {
+                if (backend.currentChat === "")
+                    contactInfoPane.close()
+                else if (contactInfoPane.visible && contactInfoPane.targetJid !== "")
+                    contactInfoPane.refresh()
+            }
+            function onParticipantsChanged() {
+                if (contactInfoPane.visible)
+                    contactInfoPane.refresh()
+            }
+        }
+        Connections {
+            target: backend.contacts
+            function onContactChanged(jid) {
+                if (contactInfoPane.visible && jid === contactInfoPane.targetJid)
+                    contactInfoPane.refresh()
+            }
+        }
+
+        component ActionPill: Rectangle {
+            id: pill
+            property string iconName: ""
+            property string label: ""
+            property bool highlighted: false
+            signal triggered()
+            implicitWidth: pillRow.implicitWidth + 24
+            implicitHeight: 32
+            radius: 16
+            color: pill.highlighted ? Qt.alpha(pane.ui.accent, 0.22)
+                 : pillMouse.containsMouse ? pane.ui.hover : pane.ui.button
+            border.width: 1
+            border.color: pill.highlighted ? pane.ui.accent : pane.ui.border
+
+            RowLayout {
+                id: pillRow
+                anchors.centerIn: parent
+                spacing: 6
+                AppIcon {
+                    visible: pill.iconName !== ""
+                    implicitWidth: 15
+                    implicitHeight: 15
+                    name: pill.iconName
+                    color: pill.highlighted ? pane.ui.accent : pane.ui.foreground
+                }
+                Label {
+                    text: pill.label
+                    color: pill.highlighted ? pane.ui.accent : pane.ui.foreground
+                    font.pixelSize: 12
+                }
+            }
+            MouseArea {
+                id: pillMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pill.triggered()
+            }
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // Header matching chat header height (60px).
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 60
+                Layout.leftMargin: 10
+                Layout.rightMargin: 14
+                spacing: 8
+
+                IconButton {
+                    iconName: "close"
+                    description: qsTr("Close")
+                    onClicked: contactInfoPane.close()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: contactInfoPane.details.isRoom ? qsTr("Group info") : qsTr("Contact info")
+                    color: pane.ui.foreground
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: pane.ui.border
+            }
+
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: infoCol.implicitHeight + 32
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+
+                ColumnLayout {
+                    id: infoCol
+                    width: parent.width - 32
+                    x: 16
+                    y: 20
+                    spacing: 16
+
+                    // Large circular avatar: click to view full photo.
+                    Item {
+                        Layout.alignment: Qt.AlignHCenter
+                        implicitWidth: 132
+                        implicitHeight: 132
+
+                        ContactAvatar {
+                            id: infoAvatar
+                            anchors.fill: parent
+                            jid: contactInfoPane.details.jid || ""
+                            name: contactInfoPane.details.name || ""
+                            source: contactInfoPane.details.avatar || ""
+                            presence: ""
+                            isRoom: !!contactInfoPane.details.isRoom
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: width / 2
+                            color: Qt.rgba(0, 0, 0, infoAvatarMouse.containsMouse && (contactInfoPane.details.avatar || "") !== "" ? 0.28 : 0)
+                            border.width: infoAvatarMouse.containsMouse && (contactInfoPane.details.avatar || "") !== "" ? 2 : 0
+                            border.color: pane.ui.accent
+                        }
+                        MouseArea {
+                            id: infoAvatarMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: (contactInfoPane.details.avatar || "") !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                if ((contactInfoPane.details.avatar || "") !== "") {
+                                    mediaViewer.openSingleImage(
+                                        contactInfoPane.details.name || "",
+                                        contactInfoPane.details.avatar,
+                                        contactInfoPane.details.avatarPath || "")
+                                }
+                            }
+                        }
+                        ToolTip.visible: infoAvatarMouse.containsMouse && (contactInfoPane.details.avatar || "") !== ""
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("View photo")
+                    }
+
+                    // Name + phone/JID + status.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: contactInfoPane.details.name || ""
+                            color: pane.ui.foreground
+                            font.pixelSize: 18
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            visible: text !== ""
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: contactInfoPane.details.isRoom
+                                  ? (contactInfoPane.details.participantCount > 0
+                                     ? qsTr("%n people", "", contactInfoPane.details.participantCount) : "")
+                                  : (contactInfoPane.details.phone || contactInfoPane.details.jid || "")
+                            color: pane.ui.muted
+                            font.pixelSize: 13
+                            elide: Text.ElideMiddle
+                        }
+                        Label {
+                            visible: text !== ""
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: contactInfoPane.details.statusText || ""
+                            color: pane.ui.muted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    // Pill actions modeled after ZapFast's contact panel.
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        flow: Flow.LeftToRight
+
+                        ActionPill {
+                            visible: contactInfoPane.targetJid !== backend.currentChat
+                            iconName: "message"
+                            label: qsTr("Chat")
+                            onTriggered: {
+                                const jid = contactInfoPane.targetJid
+                                contactInfoPane.close()
+                                backend.openChat(jid)
+                            }
+                        }
+                        ActionPill {
+                            iconName: "edit"
+                            label: qsTr("Rename")
+                            onTriggered: pane.aliasRequested(
+                                contactInfoPane.details.jid || "",
+                                contactInfoPane.details.alias || "",
+                                contactInfoPane.details.rosterName || contactInfoPane.details.name || "")
+                        }
+                        ActionPill {
+                            visible: !contactInfoPane.details.isRoom && (contactInfoPane.details.phone || contactInfoPane.details.jid || "") !== ""
+                            iconName: contactInfoPane.copiedFeedback ? "check" : "copy"
+                            highlighted: contactInfoPane.copiedFeedback
+                            label: contactInfoPane.copiedFeedback
+                                   ? qsTr("Copied!")
+                                   : (backend.protocol === "whatsapp" ? qsTr("Copy number") : qsTr("Copy address"))
+                            onTriggered: {
+                                backend.copyText(contactInfoPane.details.phone || contactInfoPane.details.jid)
+                                contactInfoPane.copiedFeedback = true
+                                copiedTimer.restart()
+                            }
+                        }
+                        ActionPill {
+                            iconName: contactInfoPane.details.muted ? "bell" : "bell-off"
+                            highlighted: !!contactInfoPane.details.muted
+                            label: contactInfoPane.details.muted ? qsTr("Unmute") : qsTr("Mute")
+                            onTriggered: {
+                                backend.toggleMute(contactInfoPane.targetJid)
+                                contactInfoPane.refresh()
+                            }
+                        }
+                    }
+
+                    // Media, links and documents section.
+                    ColumnLayout {
+                        visible: (contactInfoPane.details.mediaCount || 0) > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Media, links and documents")
+                                color: pane.ui.muted
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                text: String(contactInfoPane.details.mediaCount || 0)
+                                color: pane.ui.muted
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        GridLayout {
+                            visible: (contactInfoPane.details.recentMedia || []).length > 0
+                            Layout.fillWidth: true
+                            columns: 3
+                            columnSpacing: 6
+                            rowSpacing: 6
+
+                            Repeater {
+                                model: contactInfoPane.details.recentMedia || []
+                                delegate: Rectangle {
+                                    id: infoThumb
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: width
+                                    radius: Math.min(6, theme.radius)
+                                    color: pane.ui.button
+                                    border.color: infoThumbMouse.containsMouse ? pane.ui.accent : pane.ui.border
+                                    clip: true
+
+                                    Image {
+                                        id: infoThumbImg
+                                        anchors.fill: parent
+                                        source: infoThumb.modelData.preview || ""
+                                        sourceSize.width: 180
+                                        sourceSize.height: 180
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        smooth: true
+                                    }
+                                    AppIcon {
+                                        visible: infoThumbImg.status !== Image.Ready
+                                        anchors.centerIn: parent
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        name: infoThumb.modelData.isVideo ? "file-video" : "file-image"
+                                        color: pane.ui.muted
+                                    }
+                                    Rectangle {
+                                        visible: infoThumb.modelData.isVideo && infoThumbImg.status === Image.Ready
+                                        anchors.centerIn: parent
+                                        width: 26
+                                        height: 26
+                                        radius: 13
+                                        color: Qt.rgba(0, 0, 0, 0.62)
+                                        AppIcon {
+                                            anchors.centerIn: parent
+                                            anchors.horizontalCenterOffset: 1
+                                            implicitWidth: 12
+                                            implicitHeight: 12
+                                            name: "play"
+                                            color: "white"
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: infoThumbMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (contactInfoPane.targetJid === backend.currentChat) {
+                                                mediaViewer.openFor(infoThumb.modelData.messageId)
+                                            } else if ((infoThumb.modelData.localPath || "") !== "") {
+                                                if (infoThumb.modelData.isVideo)
+                                                    backend.openFile(infoThumb.modelData.localPath)
+                                                else
+                                                    mediaViewer.openSingleImage(
+                                                        contactInfoPane.details.name || "",
+                                                        backend.fileUrl(infoThumb.modelData.localPath),
+                                                        infoThumb.modelData.localPath)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Groups in common section.
+                    ColumnLayout {
+                        visible: !contactInfoPane.details.isRoom && (contactInfoPane.details.commonGroups || []).length > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 6
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("%n group(s) in common", "", (contactInfoPane.details.commonGroups || []).length)
+                            color: pane.ui.muted
+                            font.pixelSize: 12
+                        }
+
+                        Repeater {
+                            model: contactInfoPane.details.commonGroups || []
+                            delegate: ItemDelegate {
+                                id: commonRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 40
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 0
+                                bottomPadding: 0
+                                focusPolicy: Qt.NoFocus
+                                onClicked: {
+                                    const gJid = commonRow.modelData.jid
+                                    contactInfoPane.close()
+                                    backend.openChat(gJid)
+                                }
+                                background: Rectangle {
+                                    radius: Math.min(4, theme.radius)
+                                    color: commonRow.hovered ? pane.ui.hover : "transparent"
+                                }
+                                contentItem: RowLayout {
+                                    spacing: 10
+                                    ContactAvatar {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        implicitWidth: 28
+                                        implicitHeight: 28
+                                        jid: commonRow.modelData.jid
+                                        name: commonRow.modelData.name
+                                        source: commonRow.modelData.avatar || ""
+                                        presence: ""
+                                        isRoom: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: commonRow.modelData.name
+                                        color: pane.ui.foreground
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     EmojiPicker {
         id: emojiPicker
         newSmiley: newSmileyDialog
@@ -1809,6 +2306,882 @@ Rectangle {
             fillMode: Image.PreserveAspectFit
             // Loaded at once, so the dialog doesn't grow after it opens.
             asynchronous: false
+        }
+    }
+
+    // Enlarged sticker preview card over the chat, modeled after ZapFast.
+    Popup {
+        id: stickerViewer
+        property var messageId: 0
+        property string previewUrl: ""
+        property string localPath: ""
+        property bool hasAudio: false
+        property string packName: ""
+        property string publisher: ""
+        readonly property string fileTarget: localPath !== "" ? localPath : previewUrl
+        readonly property bool isFavorite: {
+            backend.smileys.own
+            return visible && fileTarget !== "" && backend.smileys.favoriteShortcutForFile(fileTarget) !== ""
+        }
+        readonly property string voiceKey: String(messageId)
+        readonly property bool playingAudio: hasAudio && backend.playingVoiceId === voiceKey
+                                             && backend.playingVoiceState === "playing"
+        readonly property real side: {
+            const availW = (Overlay.overlay ? Overlay.overlay.width : pane.width) - 64
+            const availH = (Overlay.overlay ? Overlay.overlay.height : pane.height) - 160
+            return Math.max(120, Math.min(300, Math.min(availW, availH)))
+        }
+
+        function openFor(info) {
+            messageId = info.messageId || 0
+            previewUrl = info.preview || ""
+            localPath = info.localPath || ""
+            hasAudio = !!info.hasAudio
+            const meta = backend.stickerInfo(localPath !== "" ? localPath : previewUrl)
+            packName = meta.packName || ""
+            publisher = meta.publisher || ""
+            open()
+            if (hasAudio) {
+                if (backend.playingVoiceId === voiceKey && backend.playingVoiceState === "playing")
+                    backend.stopVoice()
+                backend.toggleVoice(messageId)
+            }
+        }
+
+        onPlayingAudioChanged: {
+            if (playingAudio)
+                enlargedSticker.restart()
+        }
+        onClosed: {
+            if (hasAudio && backend.playingVoiceId === voiceKey)
+                backend.stopVoice()
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, 0.55)
+        }
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.92; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 100; easing.type: Easing.InCubic }
+                NumberAnimation { property: "scale"; from: 1.0; to: 0.95; duration: 100; easing.type: Easing.InCubic }
+            }
+        }
+        background: Rectangle {
+            radius: theme.radius + 4
+            color: pane.ui.panel
+            border.color: pane.ui.border
+            border.width: 1
+        }
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            Item {
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: stickerViewer.side
+                implicitHeight: stickerViewer.side
+
+                AnimatedImage {
+                    id: enlargedSticker
+                    property bool restarting: false
+                    function restart() {
+                        restarting = true
+                        currentFrame = 0
+                        Qt.callLater(() => { enlargedSticker.restarting = false })
+                    }
+                    anchors.fill: parent
+                    source: stickerViewer.visible ? stickerViewer.previewUrl : ""
+                    fillMode: Image.PreserveAspectFit
+                    playing: stickerViewer.visible && status === Image.Ready && !restarting
+                    asynchronous: true
+                    smooth: true
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: stickerViewer.close()
+                    }
+                }
+
+                Rectangle {
+                    id: viewerAudioBtn
+                    visible: stickerViewer.hasAudio
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 6
+                    width: 36
+                    height: 36
+                    radius: 18
+                    color: stickerViewer.playingAudio
+                           ? pane.ui.accent
+                           : Qt.rgba(0, 0, 0, viewerAudioMouse.containsMouse ? 0.8 : 0.62)
+                    border.color: stickerViewer.playingAudio
+                                  ? pane.ui.accent
+                                  : Qt.rgba(1, 1, 1, viewerAudioMouse.containsMouse ? 0.6 : 0.28)
+                    border.width: 1
+                    AppIcon {
+                        anchors.centerIn: parent
+                        implicitWidth: 18
+                        implicitHeight: 18
+                        name: "volume"
+                        color: stickerViewer.playingAudio ? pane.ui.accentText : "white"
+                    }
+                    MouseArea {
+                        id: viewerAudioMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: mouse => {
+                            mouse.accepted = true
+                            backend.toggleVoice(stickerViewer.messageId)
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: stickerViewer.packName !== "" || stickerViewer.publisher !== ""
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 2
+                Label {
+                    visible: stickerViewer.packName !== ""
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: stickerViewer.side
+                    text: stickerViewer.packName
+                    color: pane.ui.foreground
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Label {
+                    visible: stickerViewer.publisher !== ""
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: stickerViewer.side
+                    text: stickerViewer.publisher
+                    color: pane.ui.muted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+            }
+
+            // Single pill button matching ZapFast: Add to / Remove from favorites.
+            Rectangle {
+                id: favoriteStickerBtn
+                visible: stickerViewer.fileTarget !== ""
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 2
+                implicitWidth: favoriteStickerRow.implicitWidth + 28
+                implicitHeight: 34
+                radius: 17
+                color: favoriteStickerMouse.containsMouse ? pane.ui.hover : pane.ui.button
+                border.color: pane.ui.border
+                border.width: 1
+
+                RowLayout {
+                    id: favoriteStickerRow
+                    anchors.centerIn: parent
+                    spacing: 8
+                    AppIcon {
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        name: stickerViewer.isFavorite ? "star-off" : "star"
+                        color: pane.ui.foreground
+                    }
+                    Label {
+                        text: stickerViewer.isFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                        color: pane.ui.foreground
+                        font.pixelSize: 13
+                    }
+                }
+                MouseArea {
+                    id: favoriteStickerMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: backend.smileys.toggleFavoriteFile(stickerViewer.fileTarget)
+                }
+            }
+        }
+    }
+
+    // Full-window image & video viewer with zoom, navigation, and bottom
+    // filmstrip bar, modeled after ZapFast.
+    Popup {
+        id: mediaViewer
+        property var items: []
+        property int currentIndex: -1
+        property real zoom: 1.0
+        property real panX: 0
+        property real panY: 0
+        readonly property var current: (currentIndex >= 0 && currentIndex < items.length) ? items[currentIndex] : null
+        readonly property string fullImageSource: {
+            if (!current)
+                return ""
+            if (!current.isVideo && current.localPath !== "")
+                return backend.fileUrl(current.localPath)
+            return current.preview || ""
+        }
+
+        function resetTransform() {
+            zoom = 1.0
+            panX = 0
+            panY = 0
+        }
+
+        function refreshItems(keepMessageId) {
+            const list = backend.chatMediaItems()
+            items = list
+            if (list.length === 0) {
+                currentIndex = -1
+                return
+            }
+            let found = -1
+            for (let i = 0; i < list.length; ++i) {
+                if (list[i].messageId === keepMessageId) {
+                    found = i
+                    break
+                }
+            }
+            currentIndex = found >= 0 ? found : Math.min(Math.max(0, currentIndex), list.length - 1)
+        }
+
+        function openFor(messageId) {
+            singleMode = false
+            refreshItems(messageId)
+            if (currentIndex < 0)
+                return
+            resetTransform()
+            open()
+            viewerScope.forceActiveFocus()
+            if (filmstripList.count > currentIndex)
+                filmstripList.positionViewAtIndex(currentIndex, ListView.Center)
+        }
+
+        property bool singleMode: false
+        function openSingleImage(title, imageUrl, localPath) {
+            if (!imageUrl || imageUrl === "")
+                return
+            singleMode = true
+            items = [{
+                messageId: 0,
+                sender: title || "",
+                stamp: null,
+                body: (title || "avatar") + ".jpg",
+                preview: imageUrl,
+                localPath: localPath || "",
+                transferState: "done",
+                isVideo: false,
+                seconds: 0,
+                outgoing: false,
+                fileSize: ""
+            }]
+            currentIndex = 0
+            resetTransform()
+            open()
+            viewerScope.forceActiveFocus()
+        }
+
+        function step(delta) {
+            if (items.length <= 1)
+                return
+            const next = Math.max(0, Math.min(items.length - 1, currentIndex + delta))
+            if (next !== currentIndex) {
+                currentIndex = next
+                resetTransform()
+                filmstripList.positionViewAtIndex(currentIndex, ListView.Contain)
+            }
+        }
+
+        function zoomBy(factor) {
+            const next = Math.max(0.5, Math.min(5.0, zoom * factor))
+            zoom = next
+            if (zoom <= 1.0) {
+                panX = 0
+                panY = 0
+            }
+        }
+
+        Connections {
+            target: backend.messages
+            enabled: mediaViewer.visible && !mediaViewer.singleMode
+            function onDataChanged() {
+                if (mediaViewer.current)
+                    mediaViewer.refreshItems(mediaViewer.current.messageId)
+            }
+        }
+
+        parent: Overlay.overlay
+        x: 0
+        y: 0
+        width: parent ? parent.width : pane.width
+        height: parent ? parent.height : pane.height
+        modal: true
+        padding: 0
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: "transparent" }
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 100; easing.type: Easing.InCubic }
+        }
+        background: Rectangle {
+            color: Qt.alpha(pane.ui.background, 0.96)
+        }
+
+        contentItem: FocusScope {
+            id: viewerScope
+            focus: true
+            Keys.onEscapePressed: mediaViewer.close()
+            Keys.onLeftPressed: mediaViewer.step(-1)
+            Keys.onRightPressed: mediaViewer.step(1)
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
+                    mediaViewer.zoomBy(1.25)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Minus) {
+                    mediaViewer.zoomBy(0.8)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_0) {
+                    mediaViewer.resetTransform()
+                    event.accepted = true
+                }
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Top bar: sender on the left, ZapFast-style action & zoom icons on the right.
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 48
+                    color: Qt.alpha(pane.ui.panel, 0.92)
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 10
+                        spacing: 6
+
+                        Label {
+                            text: mediaViewer.current ? mediaViewer.current.sender : ""
+                            color: pane.ui.foreground
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            visible: mediaViewer.current && mediaViewer.current.stamp
+                            text: mediaViewer.current && mediaViewer.current.stamp
+                                  ? mediaViewer.current.stamp.toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+                            color: pane.ui.muted
+                            font.pixelSize: 12
+                        }
+                        Item { Layout.fillWidth: true }
+
+                        IconButton {
+                            visible: mediaViewer.current && mediaViewer.current.localPath !== ""
+                            iconName: "save"
+                            description: qsTr("Save as…")
+                            onClicked: {
+                                const parts = mediaViewer.current.localPath.split("/")
+                                const suggested = parts.length > 0 && parts[parts.length - 1] !== ""
+                                    ? parts[parts.length - 1]
+                                    : (mediaViewer.current.isVideo ? "video.mp4" : "image.jpg")
+                                backend.saveFileAs(mediaViewer.current.localPath, suggested)
+                            }
+                        }
+                        IconButton {
+                            visible: mediaViewer.current !== null && !mediaViewer.singleMode
+                            iconName: "reply"
+                            description: qsTr("Reply")
+                            onClicked: {
+                                const id = mediaViewer.current.messageId
+                                mediaViewer.close()
+                                backend.startReply(id)
+                            }
+                        }
+                        Rectangle {
+                            visible: mediaViewer.current && !mediaViewer.current.isVideo
+                            implicitWidth: 1
+                            implicitHeight: 18
+                            color: pane.ui.border
+                        }
+                        IconButton {
+                            visible: mediaViewer.current && !mediaViewer.current.isVideo
+                            iconName: "minus"
+                            description: qsTr("Zoom out")
+                            onClicked: mediaViewer.zoomBy(0.8)
+                        }
+                        AppButton {
+                            visible: mediaViewer.current && !mediaViewer.current.isVideo
+                            flat: true
+                            implicitHeight: 28
+                            text: Math.abs(mediaViewer.zoom - 1.0) < 0.02
+                                  ? qsTr("Fit")
+                                  : Math.round(mediaViewer.zoom * 100) + "%"
+                            onClicked: mediaViewer.resetTransform()
+                        }
+                        IconButton {
+                            visible: mediaViewer.current && !mediaViewer.current.isVideo
+                            iconName: "plus"
+                            description: qsTr("Zoom in")
+                            onClicked: mediaViewer.zoomBy(1.25)
+                        }
+                        Rectangle {
+                            visible: mediaViewer.current && mediaViewer.current.localPath !== ""
+                            implicitWidth: 1
+                            implicitHeight: 18
+                            color: pane.ui.border
+                        }
+                        IconButton {
+                            visible: mediaViewer.current && !mediaViewer.current.isVideo && mediaViewer.current.localPath !== ""
+                            iconName: "copy"
+                            description: qsTr("Copy image")
+                            onClicked: backend.copyImage(mediaViewer.current.localPath)
+                        }
+                        IconButton {
+                            visible: mediaViewer.current && mediaViewer.current.localPath !== ""
+                            iconName: "external-link"
+                            description: qsTr("Open externally")
+                            onClicked: backend.openFile(mediaViewer.current.localPath)
+                        }
+                        IconButton {
+                            iconName: "close"
+                            description: qsTr("Close") + " (Esc)"
+                            onClicked: mediaViewer.close()
+                        }
+                    }
+                }
+
+                // Main media canvas with wheel zoom, drag pan, and left/right nav arrows.
+                Item {
+                    id: stage
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton
+                        property real startX: 0
+                        property real startY: 0
+                        property real origPanX: 0
+                        property real origPanY: 0
+                        property bool dragged: false
+                        cursorShape: mediaViewer.zoom > 1.0 ? Qt.OpenHandCursor : Qt.ArrowCursor
+                        onPressed: mouse => {
+                            startX = mouse.x
+                            startY = mouse.y
+                            origPanX = mediaViewer.panX
+                            origPanY = mediaViewer.panY
+                            dragged = false
+                        }
+                        onPositionChanged: mouse => {
+                            if (mediaViewer.zoom <= 1.0)
+                                return
+                            const dx = mouse.x - startX
+                            const dy = mouse.y - startY
+                            if (Math.abs(dx) + Math.abs(dy) > 4)
+                                dragged = true
+                            mediaViewer.panX = origPanX + dx
+                            mediaViewer.panY = origPanY + dy
+                        }
+                        onDoubleClicked: {
+                            if (mediaViewer.current && !mediaViewer.current.isVideo) {
+                                if (mediaViewer.zoom > 1.05)
+                                    mediaViewer.resetTransform()
+                                else
+                                    mediaViewer.zoom = 2.0
+                            }
+                        }
+                        onWheel: wheel => {
+                            if (!mediaViewer.current || mediaViewer.current.isVideo)
+                                return
+                            mediaViewer.zoomBy(wheel.angleDelta.y > 0 ? 1.15 : 0.87)
+                        }
+                    }
+
+                    Image {
+                        id: stageImage
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: mediaViewer.panX
+                        anchors.verticalCenterOffset: mediaViewer.panY
+                        width: Math.max(1, stage.width - 110) * mediaViewer.zoom
+                        height: Math.max(1, stage.height - 24) * mediaViewer.zoom
+                        source: mediaViewer.visible ? mediaViewer.fullImageSource : ""
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        smooth: true
+                        mipmap: true
+                    }
+
+                    // Download button when viewing a not-yet-downloaded photo or video.
+                    Rectangle {
+                        visible: mediaViewer.current && mediaViewer.current.localPath === ""
+                                 && mediaViewer.current.transferState !== "downloading"
+                        anchors.centerIn: parent
+                        width: 60
+                        height: 60
+                        radius: 30
+                        color: Qt.rgba(0, 0, 0, dlStageMouse.containsMouse ? 0.8 : 0.65)
+                        border.color: Qt.rgba(1, 1, 1, 0.35)
+                        border.width: 1
+                        AppIcon {
+                            anchors.centerIn: parent
+                            implicitWidth: 26
+                            implicitHeight: 26
+                            name: "download"
+                            color: "white"
+                        }
+                        MouseArea {
+                            id: dlStageMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.downloadFile(mediaViewer.current.messageId)
+                        }
+                    }
+
+                    // Play button for downloaded videos (opens in system player).
+                    Rectangle {
+                        visible: mediaViewer.current && mediaViewer.current.isVideo
+                                 && mediaViewer.current.localPath !== ""
+                        anchors.centerIn: parent
+                        width: 68
+                        height: 68
+                        radius: 34
+                        color: Qt.rgba(0, 0, 0, playStageMouse.containsMouse ? 0.82 : 0.65)
+                        border.color: Qt.rgba(1, 1, 1, 0.4)
+                        border.width: 2
+                        AppIcon {
+                            anchors.centerIn: parent
+                            anchors.horizontalCenterOffset: 3
+                            implicitWidth: 28
+                            implicitHeight: 28
+                            name: "play"
+                            color: "white"
+                        }
+                        MouseArea {
+                            id: playStageMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.openFile(mediaViewer.current.localPath)
+                        }
+                    }
+
+                    // Spinner while downloading inside the viewer.
+                    Rectangle {
+                        visible: mediaViewer.current && mediaViewer.current.transferState === "downloading"
+                        anchors.centerIn: parent
+                        width: 56
+                        height: 56
+                        radius: 28
+                        color: Qt.rgba(0, 0, 0, 0.68)
+                        BusyIndicator {
+                            anchors.centerIn: parent
+                            width: 30
+                            height: 30
+                            running: parent.visible
+                        }
+                    }
+
+                    // Left navigation arrow
+                    Rectangle {
+                        visible: mediaViewer.currentIndex > 0
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 38
+                        height: 38
+                        radius: 19
+                        color: prevMouse.containsMouse ? pane.ui.hover : Qt.alpha(pane.ui.panel, 0.78)
+                        border.color: pane.ui.border
+                        AppIcon {
+                            anchors.centerIn: parent
+                            implicitWidth: 18
+                            implicitHeight: 18
+                            name: "chevron-left"
+                            color: pane.ui.foreground
+                        }
+                        MouseArea {
+                            id: prevMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mediaViewer.step(-1)
+                        }
+                    }
+
+                    // Right navigation arrow
+                    Rectangle {
+                        visible: mediaViewer.currentIndex >= 0 && mediaViewer.currentIndex + 1 < mediaViewer.items.length
+                        anchors.right: parent.right
+                        anchors.rightMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 38
+                        height: 38
+                        radius: 19
+                        color: nextMouse.containsMouse ? pane.ui.hover : Qt.alpha(pane.ui.panel, 0.78)
+                        border.color: pane.ui.border
+                        AppIcon {
+                            anchors.centerIn: parent
+                            implicitWidth: 18
+                            implicitHeight: 18
+                            name: "chevron-right"
+                            color: pane.ui.foreground
+                        }
+                        MouseArea {
+                            id: nextMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mediaViewer.step(1)
+                        }
+                    }
+                }
+
+                // Bottom filmstrip bar with thumbnails of all chat media.
+                Rectangle {
+                    visible: mediaViewer.items.length > 1
+                    Layout.fillWidth: true
+                    implicitHeight: 68
+                    color: Qt.alpha(pane.ui.panel, 0.95)
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 1
+                        color: pane.ui.border
+                    }
+
+                    ListView {
+                        id: filmstripList
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 32, contentWidth)
+                        height: 48
+                        orientation: ListView.Horizontal
+                        spacing: 8
+                        clip: true
+                        model: mediaViewer.items
+                        delegate: Rectangle {
+                            id: thumbTile
+                            required property var modelData
+                            required property int index
+                            readonly property bool active: index === mediaViewer.currentIndex
+                            width: 48
+                            height: 48
+                            radius: Math.min(6, theme.radius)
+                            color: pane.ui.button
+                            border.color: active ? pane.ui.accent : (thumbMouse.containsMouse ? pane.ui.muted : pane.ui.border)
+                            border.width: active ? 2 : 1
+                            clip: true
+
+                            Image {
+                                id: thumbImg
+                                anchors.fill: parent
+                                anchors.margins: thumbTile.active ? 2 : 1
+                                source: thumbTile.modelData.localPath !== "" && !thumbTile.modelData.isVideo
+                                        ? backend.fileUrl(thumbTile.modelData.localPath)
+                                        : (thumbTile.modelData.preview || "")
+                                sourceSize.width: 96
+                                sourceSize.height: 96
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                smooth: true
+                            }
+                            AppIcon {
+                                visible: thumbImg.status !== Image.Ready
+                                anchors.centerIn: parent
+                                implicitWidth: 20
+                                implicitHeight: 20
+                                name: thumbTile.modelData.isVideo ? "file-video" : "file-image"
+                                color: pane.ui.muted
+                            }
+                            Rectangle {
+                                visible: thumbTile.modelData.isVideo && thumbImg.status === Image.Ready
+                                anchors.centerIn: parent
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: Qt.rgba(0, 0, 0, 0.6)
+                                AppIcon {
+                                    anchors.centerIn: parent
+                                    anchors.horizontalCenterOffset: 1
+                                    implicitWidth: 10
+                                    implicitHeight: 10
+                                    name: "play"
+                                    color: "white"
+                                }
+                            }
+                            MouseArea {
+                                id: thumbMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    mediaViewer.currentIndex = thumbTile.index
+                                    mediaViewer.resetTransform()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Poll votes breakdown dialog (modeled after ZapFast's "Show votes").
+    Popup {
+        id: pollVotesDialog
+        property var details: ({})
+        function openFor(messageId) {
+            details = backend.pollVoteDetails(messageId) || ({})
+            open()
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(420, (parent ? parent.width : 500) - 32)
+        height: Math.min(540, Math.max(240, pollVotesCol.implicitHeight + 36), (parent ? parent.height : 600) - 48)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        padding: 18
+
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, 0.55)
+        }
+
+        background: Rectangle {
+            radius: Math.max(8, theme.radius)
+            color: pane.ui.panel
+            border.color: pane.ui.border
+            border.width: 1
+        }
+
+        contentItem: ColumnLayout {
+            id: pollVotesCol
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Poll votes")
+                        color: pane.ui.foreground
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: pollVotesDialog.details.question || ""
+                        color: pane.ui.muted
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+                }
+                IconButton {
+                    iconName: "close"
+                    description: qsTr("Close")
+                    onClicked: pollVotesDialog.close()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: pane.ui.border
+            }
+
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 14
+
+                    Repeater {
+                        model: pollVotesDialog.details.options || []
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.name || ""
+                                    color: pane.ui.foreground
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    text: qsTr("%n vote(s)", "", modelData.count || 0)
+                                    color: pane.ui.muted
+                                    font.pixelSize: 12
+                                }
+                            }
+
+                            Label {
+                                visible: !modelData.voters || modelData.voters.length === 0
+                                text: qsTr("No votes yet")
+                                color: pane.ui.muted
+                                font.pixelSize: 12
+                                font.italic: true
+                            }
+
+                            Repeater {
+                                model: modelData.voters || []
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    ContactAvatar {
+                                        implicitWidth: 28
+                                        implicitHeight: 28
+                                        name: modelData.name || ""
+                                        jid: modelData.jid || ""
+                                        source: modelData.avatar || ""
+                                        presence: ""
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelData.name || ""
+                                        color: pane.ui.foreground
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

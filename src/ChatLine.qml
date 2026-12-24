@@ -40,6 +40,111 @@ Item {
         const path = backend.smileys.pathOf(smileys[texts[0]])
         return backend.fileUrl(path)
     }
+    readonly property bool isWaSticker: kind === "file"
+        && url.indexOf("wa-media:") === 0
+        && url.indexOf("\"kind\":\"sticker\"") >= 0
+    readonly property bool isMediaVisual: kind === "file" && !isWaSticker
+        && (preview !== "" || (url.indexOf("wa-media:") === 0
+            && (url.indexOf("\"kind\":\"image\"") >= 0 || url.indexOf("\"kind\":\"video\"") >= 0)))
+
+    // Structured WhatsApp card (poll, location, live_location, contact).
+    // Parses `wa-card:{...}` JSON when present, and falls back gracefully for
+    // older plain-text messages already stored in history.sqlite.
+    readonly property var waCard: {
+        if (kind !== "text")
+            return null
+        if (url.indexOf("wa-card:") === 0) {
+            try {
+                const parsed = JSON.parse(url.slice(8))
+                if (parsed && parsed.type)
+                    return parsed
+            } catch (e) {}
+        }
+        const trimmed = body.trim()
+        if (trimmed.indexOf("📍 ") === 0) {
+            const lines = trimmed.split("\n")
+            const title = lines[0].slice(3).trim()
+            let lat = 0, lon = 0, hasCoords = false
+            const extra = []
+            for (let i = 1; i < lines.length; ++i) {
+                const m = lines[i].match(/maps\.google\.com\/\?q=([-\d.]+),([-\d.]+)/)
+                if (m) {
+                    lat = parseFloat(m[1])
+                    lon = parseFloat(m[2])
+                    hasCoords = true
+                } else if (lines[i].trim() !== "") {
+                    extra.push(lines[i].trim())
+                }
+            }
+            if (hasCoords) {
+                if (title === "Localização em tempo real") {
+                    return {
+                        type: "live_location",
+                        lat: lat,
+                        lon: lon,
+                        caption: extra.join("\n"),
+                        updated: Math.floor(stamp.getTime() / 1000),
+                        ended: false,
+                        newer_on_phone: true
+                    }
+                }
+                return {
+                    type: "location",
+                    lat: lat,
+                    lon: lon,
+                    name: title === "Localização" ? "" : title,
+                    address: extra.join("\n")
+                }
+            }
+        }
+        if (trimmed.indexOf("👤 ") === 0) {
+            const blocks = trimmed.split("\n\n")
+            const contacts = []
+            for (let b = 0; b < blocks.length; ++b) {
+                const lines = blocks[b].split("\n")
+                if (lines.length === 0 || lines[0].indexOf("👤 ") !== 0)
+                    continue
+                const name = lines[0].slice(3).trim()
+                const phones = []
+                for (let i = 1; i < lines.length; ++i) {
+                    const p = lines[i].trim()
+                    if (p !== "")
+                        phones.push(p)
+                }
+                contacts.push({name: name || qsTr("Contact"), phones: phones})
+            }
+            if (contacts.length > 0)
+                return {type: "contact", contacts: contacts}
+        }
+        if (trimmed.indexOf("📊 ") === 0) {
+            const lines = trimmed.split("\n")
+            const question = lines[0].slice(3).trim()
+            const opts = []
+            for (let i = 1; i < lines.length; ++i) {
+                const l = lines[i].trim()
+                if (l.indexOf("• ") === 0)
+                    opts.push(l.slice(2).trim())
+            }
+            if (question !== "" && opts.length > 0) {
+                return {
+                    type: "poll",
+                    question: question,
+                    options: opts,
+                    selectable: 0,
+                    votes: {},
+                    legacy: true
+                }
+            }
+        }
+        return null
+    }
+    readonly property bool hasWaCard: waCard !== null
+    readonly property bool isRevokedCard: hasWaCard && waCard.type === "revoked"
+    readonly property bool isPassiveCard: hasWaCard && (waCard.type === "revoked" || waCard.type === "view_once")
+    // ZapFast jumbo emoji rule: 1 to 3 emojis alone render at 2.4x body size (35px).
+    readonly property int emojiOnlyCount: (kind === "text" && sticker === "" && !hasWaCard && xhtml === "")
+        ? backend.emojiOnlyCount(body) : 0
+    readonly property bool isBigEmoji: emojiOnlyCount >= 1 && emojiOnlyCount <= 3
 
     readonly property var ui: theme.colors
 
@@ -137,7 +242,7 @@ Item {
         visible: false
         text: line.kind === "text" ? bodyText.text : line.body
         textFormat: Text.RichText
-        font.pixelSize: 14
+        font.pixelSize: line.isBigEmoji ? 35 : 14
     }
 
     Rectangle {
@@ -149,15 +254,28 @@ Item {
         // the widest: born narrow, a long link would wrap into a line many
         // times its height, and the list, placing it at the end, would keep
         // recreating it as it shrinks, without end.
+        readonly property bool isMediaCard: !!(fileLoader.item && fileLoader.item.pictureCard && fileLoader.item.pictureCard.visible)
+        readonly property bool overlayStamp: isMediaCard
+            && !(fileLoader.item && fileLoader.item.hasCaption)
+            && !(line.reactions && line.reactions.length > 0)
+            && !line.forwarded && !line.edited
+        readonly property bool tightMedia: overlayStamp && line.sender === "" && !(line.reply && line.reply.id)
         width: Math.min(line.width * 0.72, line.kind === "file"
-                        ? (line.url.indexOf("wa-media:") === 0 && line.url.indexOf("\"kind\":\"audio\"") >= 0 ? 340 : 420)
+                        ? (line.isWaSticker
+                           ? Math.max(160, (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28
+                           : line.url.indexOf("wa-media:") === 0 && line.url.indexOf("\"kind\":\"audio\"") >= 0 ? 340
+                           : line.isMediaVisual ? 320 : 420)
+                        : line.hasWaCard
+                        ? (line.waCard.type === "revoked" ? 236
+                           : line.waCard.type === "view_once" ? 304
+                           : line.waCard.type === "contact" ? 296 : 324)
                         : line.sticker !== "" ? Math.max(stickerLoader.Layout.preferredWidth,
                                                          (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28
                         : measure.implicitWidth <= 0 ? line.width * 0.72
                         : Math.max(Math.ceil(measure.implicitWidth) + 2, Math.ceil(senderMeasure.implicitWidth) + 2,
                                    line.reply && line.reply.id ? 220 : 64,
                                    (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28)
-        height: content.implicitHeight + 20
+        height: content.implicitHeight + (tightMedia ? 8 : 20)
         radius: theme.radius
         // Ours in a tint of the accent, theirs on the theme's button color.
         readonly property bool holding: Qt.platform.os === "android" && androidBubbleTap.pressed
@@ -223,9 +341,10 @@ Item {
         ColumnLayout {
             id: content
             anchors.fill: parent
-            anchors.margins: 10
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
+            anchors.topMargin: bubble.tightMedia ? 4 : 10
+            anchors.bottomMargin: bubble.tightMedia ? 4 : 10
+            anchors.leftMargin: bubble.tightMedia ? 4 : 14
+            anchors.rightMargin: bubble.tightMedia ? 4 : 14
             spacing: 4
 
             // In a group chat, who wrote it, in a color that stays theirs;
@@ -315,6 +434,14 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: Qt.platform.os !== "android"
+                    TapHandler {
+                        onTapped: line.ListView.view.openStickerViewer({
+                            messageId: line.messageId,
+                            preview: line.sticker,
+                            localPath: backend.localPath(line.sticker),
+                            hasAudio: false
+                        })
+                    }
                 }
             }
 
@@ -322,7 +449,7 @@ Item {
             TextEdit {
                 id: bodyText
                 Layout.fillWidth: true
-                visible: line.kind === "text" && line.sticker === ""
+                visible: line.kind === "text" && line.sticker === "" && !line.hasWaCard
                 text: {
                     // Again when a custom smiley's picture arrives.
                     backend.smileys.revision
@@ -346,7 +473,627 @@ Item {
                 // bubbles' and lost on them.
                 selectionColor: line.ui.accent
                 selectedTextColor: line.ui.accentText
-                font.pixelSize: 14
+                font.pixelSize: line.isBigEmoji ? 35 : 14
+            }
+
+            // Rich WhatsApp cards: interactive polls, location & live location
+            // with map previews, and contact cards with Chat & Copy actions.
+            Loader {
+                id: waCardLoader
+                Layout.fillWidth: true
+                active: line.hasWaCard
+                visible: active
+                sourceComponent: ColumnLayout {
+                    id: waCardRoot
+                    spacing: 0
+                    readonly property var card: line.waCard || ({})
+                    readonly property string cardType: card.type || ""
+
+                    // Poll computed state
+                    readonly property var pollOptions: cardType === "poll" && card.options ? card.options : []
+                    readonly property var pollVotesMap: cardType === "poll" && card.votes ? card.votes : ({})
+                    readonly property bool pollCanVote: cardType === "poll" && !card.legacy && !!(card.secret && card.creator)
+                    readonly property int pollSelectable: cardType === "poll" && card.selectable ? Number(card.selectable) : 0
+                    readonly property var pollStats: {
+                        const counts = []
+                        for (let i = 0; i < pollOptions.length; ++i)
+                            counts.push(0)
+                        let totalVoters = 0
+                        let maxCount = 0
+                        const myVotes = []
+                        const own = (backend.jid || "").toLowerCase()
+                        const keys = Object.keys(pollVotesMap)
+                        for (let k = 0; k < keys.length; ++k) {
+                            const voter = keys[k]
+                            const chosen = pollVotesMap[voter]
+                            if (!chosen || !chosen.length)
+                                continue
+                            totalVoters += 1
+                            const isMe = voter.toLowerCase() === own
+                            for (let j = 0; j < chosen.length; ++j) {
+                                const idx = Number(chosen[j])
+                                if (idx >= 0 && idx < counts.length) {
+                                    counts[idx] += 1
+                                    if (counts[idx] > maxCount)
+                                        maxCount = counts[idx]
+                                    if (isMe && myVotes.indexOf(idx) < 0)
+                                        myVotes.push(idx)
+                                }
+                            }
+                        }
+                        return {counts: counts, totalVoters: totalVoters, maxCount: maxCount, myVotes: myVotes}
+                    }
+
+                    // Live location state (expires 8 hours after start, matching WhatsApp & ZapFast)
+                    readonly property bool liveEnded: {
+                        if (cardType !== "live_location")
+                            return false
+                        if (card.ended)
+                            return true
+                        const started = Math.floor(line.stamp.getTime() / 1000)
+                        const nowSec = Math.floor(Date.now() / 1000)
+                        return nowSec - started > 8 * 60 * 60
+                    }
+
+                    function formatClock(unixSec) {
+                        if (!unixSec || unixSec <= 0)
+                            return ""
+                        const d = new Date(unixSec * 1000)
+                        return d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                    }
+
+                    // Revoked / deleted-for-everyone message (ZapFast style)
+                    RowLayout {
+                        visible: cardType === "revoked"
+                        Layout.fillWidth: true
+                        spacing: 7
+
+                        AppIcon {
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 15
+                            implicitHeight: 15
+                            name: "ban"
+                            color: line.ui.muted
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("This message was deleted")
+                            color: line.ui.muted
+                            font.pixelSize: 13
+                            font.italic: true
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    // View-once media placeholder (ZapFast style: WhatsApp keeps
+                    // view-once media exclusively on the primary phone).
+                    RowLayout {
+                        visible: cardType === "view_once"
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        AppIcon {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            implicitWidth: 20
+                            implicitHeight: 20
+                            name: "view-once"
+                            color: line.ui.accent
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: {
+                                    switch (card.media) {
+                                    case "photo": return qsTr("View once photo")
+                                    case "video": return qsTr("View once video")
+                                    case "voice": return qsTr("View once voice message")
+                                    case "audio": return qsTr("View once audio")
+                                    default: return qsTr("View once message")
+                                    }
+                                }
+                                color: line.ui.foreground
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("For your privacy, it opens only on your phone.")
+                                color: line.ui.muted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+
+                    // Interactive Poll Card (modeled after ZapFast)
+                    ColumnLayout {
+                        visible: cardType === "poll"
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: card.question || qsTr("Poll")
+                                color: line.ui.foreground
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: pollSelectable === 1 ? qsTr("Select one answer") : qsTr("Select answers")
+                                color: line.ui.muted
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        Repeater {
+                            model: pollOptions
+                            delegate: Item {
+                                id: pollOptRow
+                                required property string modelData
+                                required property int index
+                                readonly property int count: pollStats.counts[index] || 0
+                                readonly property bool chosen: pollStats.myVotes.indexOf(index) >= 0
+                                readonly property real ratio: pollStats.maxCount > 0 ? count / pollStats.maxCount : 0
+                                readonly property bool lit: pollCanVote && line.pointerOver(pollOptRow)
+                                Layout.fillWidth: true
+                                implicitHeight: optCol.implicitHeight + 8
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: -6
+                                    anchors.rightMargin: -6
+                                    radius: Math.min(6, theme.radius)
+                                    color: pollOptRow.lit ? Qt.alpha(line.ui.foreground, 0.06) : "transparent"
+                                }
+
+                                ColumnLayout {
+                                    id: optCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 6
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+
+                                        Rectangle {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            implicitWidth: 20
+                                            implicitHeight: 20
+                                            radius: 10
+                                            color: pollOptRow.chosen ? line.ui.accent : "transparent"
+                                            border.width: pollOptRow.chosen ? 0 : 2
+                                            border.color: pollOptRow.lit ? line.ui.accent : line.ui.muted
+                                            opacity: pollCanVote ? 1.0 : 0.55
+
+                                            AppIcon {
+                                                visible: pollOptRow.chosen
+                                                anchors.centerIn: parent
+                                                implicitWidth: 13
+                                                implicitHeight: 13
+                                                name: "check"
+                                                color: line.ui.accentText
+                                            }
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: pollOptRow.modelData
+                                            color: line.ui.foreground
+                                            font.pixelSize: 14
+                                            wrapMode: Text.Wrap
+                                        }
+
+                                        Label {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            text: String(pollOptRow.count)
+                                            color: pollOptRow.chosen ? line.ui.accent : line.ui.muted
+                                            font.pixelSize: 13
+                                            font.weight: pollOptRow.chosen ? Font.DemiBold : Font.Normal
+                                        }
+                                    }
+
+                                    // Progress bar aligned with option text (indented past the circle)
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 30
+                                        implicitHeight: 6
+                                        radius: 3
+                                        color: Qt.alpha(line.ui.muted, 0.25)
+
+                                        Rectangle {
+                                            width: parent.width * pollOptRow.ratio
+                                            height: parent.height
+                                            radius: parent.radius
+                                            color: pollOptRow.chosen ? line.ui.accent : Qt.alpha(line.ui.accent, 0.65)
+                                            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                        }
+                                    }
+                                }
+
+                                TapHandler {
+                                    onTapped: {
+                                        if (pollCanVote)
+                                            backend.voteWhatsAppPoll(line.messageId, pollOptRow.index)
+                                        else
+                                            backend.refreshWhatsAppPoll(line.messageId)
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            text: qsTr("%n voter(s)", "", pollStats.totalVoters)
+                            color: line.ui.muted
+                            font.pixelSize: 12
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            implicitHeight: 1
+                            color: Qt.alpha(line.ui.border, 0.7)
+                        }
+
+                        Rectangle {
+                            id: showVotesBtn
+                            Layout.fillWidth: true
+                            implicitHeight: 34
+                            radius: Math.min(6, theme.radius)
+                            readonly property bool lit: line.pointerOver(showVotesBtn)
+                            color: lit ? Qt.alpha(line.ui.foreground, 0.08) : "transparent"
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: pollCanVote ? qsTr("Show votes") : qsTr("Sync poll")
+                                color: showVotesBtn.lit ? line.ui.accent : line.ui.muted
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
+
+                            TapHandler {
+                                onTapped: {
+                                    if (pollCanVote)
+                                        line.ListView.view.openPollVotes(line.messageId)
+                                    else
+                                        backend.refreshWhatsAppPoll(line.messageId)
+                                }
+                            }
+                        }
+                    }
+
+                    // Location & Live Location Card
+                    ColumnLayout {
+                        visible: cardType === "location" || cardType === "live_location"
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Rectangle {
+                            id: mapThumbCard
+                            visible: line.preview !== "" && mapThumbImg.status === Image.Ready
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 162
+                            radius: Math.max(2, theme.radius - 2)
+                            color: Qt.rgba(0, 0, 0, 0.2)
+                            clip: true
+
+                            Image {
+                                id: mapThumbImg
+                                anchors.fill: parent
+                                source: (cardType === "location" || cardType === "live_location") ? line.preview : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                smooth: true
+                            }
+
+                            // "Live" pill badge over active live-location thumbnails
+                            Rectangle {
+                                visible: cardType === "live_location" && !liveEnded
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.margins: 8
+                                implicitWidth: liveBadgeRow.implicitWidth + 14
+                                implicitHeight: 22
+                                radius: 11
+                                color: Qt.rgba(0, 0, 0, 0.65)
+                                RowLayout {
+                                    id: liveBadgeRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+                                    Rectangle {
+                                        implicitWidth: 7
+                                        implicitHeight: 7
+                                        radius: 3.5
+                                        color: "#38d39f"
+                                    }
+                                    Label {
+                                        text: qsTr("Live")
+                                        color: "white"
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+                            }
+
+                            TapHandler {
+                                onTapped: {
+                                    if (card.lat !== undefined && card.lon !== undefined)
+                                        backend.openLink("https://maps.google.com/?q=" + card.lat + "," + card.lon)
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            AppIcon {
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: 2
+                                implicitWidth: 16
+                                implicitHeight: 16
+                                name: "pin"
+                                color: cardType === "live_location" && !liveEnded ? "#38d39f" : line.ui.accent
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: cardType === "live_location"
+                                          ? (liveEnded ? qsTr("Live location ended") : qsTr("Live location"))
+                                          : (card.name && card.name !== "" ? card.name : qsTr("Location"))
+                                    color: line.ui.foreground
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: text !== ""
+                                    text: {
+                                        if (cardType === "live_location") {
+                                            const parts = []
+                                            if (!liveEnded) {
+                                                const at = card.updated ? formatClock(Number(card.updated)) : ""
+                                                if (at !== "")
+                                                    parts.push(qsTr("Updated %1").arg(at))
+                                                if (card.speed !== undefined && Number(card.speed) >= 0.5)
+                                                    parts.push(Math.round(Number(card.speed) * 3.6) + " km/h")
+                                                if (card.accuracy !== undefined && Number(card.accuracy) > 0)
+                                                    parts.push("±" + Math.round(Number(card.accuracy)) + " m")
+                                            }
+                                            return parts.join(" · ")
+                                        }
+                                        if (card.address && card.address !== "")
+                                            return card.address
+                                        if (card.lat !== undefined && card.lon !== undefined)
+                                            return Number(card.lat).toFixed(5) + ", " + Number(card.lon).toFixed(5)
+                                        return ""
+                                    }
+                                    color: line.ui.muted
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: cardType === "live_location" && !!(card.caption && card.caption !== "")
+                                    text: card.caption || ""
+                                    color: line.ui.foreground
+                                    font.pixelSize: 13
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: cardType === "live_location" && !liveEnded
+                                    text: qsTr("Open WhatsApp on your phone to follow it.")
+                                    color: line.ui.muted
+                                    font.pixelSize: 12
+                                    font.italic: true
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            id: openMapBtn
+                            visible: card.lat !== undefined && card.lon !== undefined && (Number(card.lat) !== 0 || Number(card.lon) !== 0)
+                            Layout.topMargin: 2
+                            implicitWidth: openMapRow.implicitWidth + 22
+                            implicitHeight: 30
+                            radius: 15
+                            readonly property bool lit: line.pointerOver(openMapBtn)
+                            color: Qt.alpha(line.ui.accent, lit ? 0.28 : 0.16)
+                            border.color: Qt.alpha(line.ui.accent, lit ? 0.85 : 0.45)
+                            border.width: 1
+
+                            RowLayout {
+                                id: openMapRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                AppIcon {
+                                    implicitWidth: 13
+                                    implicitHeight: 13
+                                    name: "external-link"
+                                    color: line.ui.accent
+                                }
+                                Label {
+                                    text: qsTr("Open in a map")
+                                    color: line.ui.accent
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+                            }
+
+                            TapHandler {
+                                onTapped: backend.openLink("https://maps.google.com/?q=" + card.lat + "," + card.lon)
+                            }
+                        }
+                    }
+
+                    // Contact / ContactsArray Card
+                    ColumnLayout {
+                        visible: cardType === "contact"
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Repeater {
+                            model: cardType === "contact" && card.contacts ? card.contacts : []
+                            delegate: ColumnLayout {
+                                id: contactEntry
+                                required property var modelData
+                                required property int index
+                                readonly property string cName: modelData.name || qsTr("Contact")
+                                readonly property var cPhones: modelData.phones || []
+                                readonly property string primaryPhone: cPhones.length > 0 ? String(cPhones[0]) : (modelData.waid ? "+" + modelData.waid : "")
+                                readonly property string chatTarget: modelData.waid ? String(modelData.waid) : primaryPhone
+                                property bool copied: false
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Timer {
+                                    id: copyResetTimer
+                                    interval: 1800
+                                    onTriggered: contactEntry.copied = false
+                                }
+
+                                Rectangle {
+                                    visible: contactEntry.index > 0
+                                    Layout.fillWidth: true
+                                    implicitHeight: 1
+                                    color: Qt.alpha(line.ui.border, 0.7)
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    ContactAvatar {
+                                        implicitWidth: 38
+                                        implicitHeight: 38
+                                        name: contactEntry.cName
+                                        jid: contactEntry.chatTarget || contactEntry.cName
+                                        presence: ""
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: contactEntry.cName
+                                            color: line.ui.foreground
+                                            font.pixelSize: 14
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: text !== ""
+                                            text: contactEntry.cPhones.length > 0
+                                                  ? contactEntry.cPhones.join(" · ")
+                                                  : contactEntry.primaryPhone
+                                            color: line.ui.muted
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+
+                                Flow {
+                                    visible: contactEntry.chatTarget !== ""
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Rectangle {
+                                        id: chatContactBtn
+                                        visible: backend.protocol === "whatsapp"
+                                        implicitWidth: chatBtnRow.implicitWidth + 20
+                                        implicitHeight: 30
+                                        radius: 15
+                                        readonly property bool lit: line.pointerOver(chatContactBtn)
+                                        color: Qt.alpha(line.ui.accent, lit ? 0.30 : 0.18)
+                                        border.color: Qt.alpha(line.ui.accent, lit ? 0.9 : 0.5)
+                                        border.width: 1
+                                        RowLayout {
+                                            id: chatBtnRow
+                                            anchors.centerIn: parent
+                                            spacing: 5
+                                            AppIcon {
+                                                implicitWidth: 13
+                                                implicitHeight: 13
+                                                name: "message"
+                                                color: line.ui.accent
+                                            }
+                                            Label {
+                                                text: qsTr("Chat")
+                                                color: line.ui.accent
+                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+                                        TapHandler {
+                                            onTapped: backend.openWhatsAppPhone(contactEntry.chatTarget)
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        id: copyContactBtn
+                                        implicitWidth: copyBtnRow.implicitWidth + 20
+                                        implicitHeight: 30
+                                        radius: 15
+                                        readonly property bool lit: line.pointerOver(copyContactBtn)
+                                        color: contactEntry.copied
+                                               ? Qt.alpha(line.ui.accent, 0.22)
+                                               : (lit ? line.ui.hover : Qt.alpha(line.ui.background, 0.55))
+                                        border.color: contactEntry.copied ? line.ui.accent : line.ui.border
+                                        border.width: 1
+                                        RowLayout {
+                                            id: copyBtnRow
+                                            anchors.centerIn: parent
+                                            spacing: 5
+                                            AppIcon {
+                                                implicitWidth: 13
+                                                implicitHeight: 13
+                                                name: contactEntry.copied ? "check" : "copy"
+                                                color: contactEntry.copied ? line.ui.accent : line.ui.foreground
+                                            }
+                                            Label {
+                                                text: contactEntry.copied ? qsTr("Copied!") : qsTr("Copy number")
+                                                color: contactEntry.copied ? line.ui.accent : line.ui.foreground
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                        TapHandler {
+                                            onTapped: {
+                                                backend.copyText(contactEntry.primaryPhone || contactEntry.chatTarget)
+                                                contactEntry.copied = true
+                                                copyResetTimer.restart()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // File attachment UI (picture card or generic file row), loaded
@@ -359,14 +1106,33 @@ Item {
                 sourceComponent: ColumnLayout {
                     spacing: 0
                     readonly property alias pictureCard: pictureCard
-                    readonly property alias pictureBar: pictureBar
                     readonly property alias fileBadge: fileBadge
                     readonly property alias fileName: fileName
                     readonly property alias voicePlayBtn: voicePlayBtn
                     readonly property alias waveArea: waveArea
                     readonly property alias voiceSpeedBtn: voiceSpeedBtn
+                    readonly property alias waStickerCard: waStickerCard
+                    readonly property alias stickerAudioBtn: stickerAudioBtn
                     readonly property bool hasCaption: line.body.indexOf("\n") >= 0
                         || (line.body.indexOf(" ") >= 0 && !/\.[a-zA-Z0-9]{1,5}$/.test(line.body))
+                        || backend.emojiOnlyCount(line.body) > 0
+                    readonly property var waMediaObj: {
+                        if (line.url.indexOf("wa-media:") !== 0)
+                            return null
+                        try {
+                            return JSON.parse(line.url.slice(9))
+                        } catch (e) {}
+                        return null
+                    }
+                    readonly property bool isVideoMedia: (waMediaObj && waMediaObj.kind === "video")
+                        || /\.(mp4|mkv|webm|mov|avi)$/i.test(line.filePath !== "" ? line.filePath : line.body)
+                    readonly property int videoSeconds: (waMediaObj && waMediaObj.seconds) ? Number(waMediaObj.seconds) : 0
+                    readonly property var waStickerMeta: {
+                        if (!line.isWaSticker)
+                            return null
+                        return (waMediaObj && waMediaObj.kind === "sticker") ? waMediaObj : null
+                    }
+                    readonly property bool hasStickerAudio: waStickerMeta !== null && !!waStickerMeta.audio
                     readonly property var waAudioMeta: {
                         backend.voiceRevision
                         if (line.url.indexOf("wa-media:") !== 0)
@@ -380,8 +1146,12 @@ Item {
                     }
                     readonly property bool isVoiceCard: waAudioMeta !== null
                     readonly property string voiceKey: String(line.messageId)
-                    readonly property bool isActiveVoice: isVoiceCard && backend.playingVoiceId === voiceKey
+                    readonly property bool isActiveVoice: (isVoiceCard || hasStickerAudio) && backend.playingVoiceId === voiceKey
                     readonly property string activeVoiceState: isActiveVoice ? backend.playingVoiceState : "idle"
+                    onActiveVoiceStateChanged: {
+                        if (hasStickerAudio && activeVoiceState === "playing")
+                            waStickerImage.restart()
+                    }
                     readonly property real voiceProgress: {
                         if (!isActiveVoice || backend.playingVoiceDuration <= 0)
                             return 0
@@ -407,44 +1177,152 @@ Item {
                         return "1x"
                     }
 
-                    // A picture as a file: the picture fills the bubble, with the
-                    // name, size, and actions over its lower edge, as in Gajim.
+                    // WhatsApp sticker (static WebP, animated WebP, or audio sticker):
+                    // auto-downloaded as crisp WebP and played via AnimatedImage.
                     Item {
+                        id: waStickerCard
+                        visible: line.isWaSticker
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: waStickerImage.status === Image.Ready && waStickerImage.fitWidth > 0
+                                               ? waStickerImage.fitWidth : 156
+                        Layout.preferredHeight: waStickerImage.status === Image.Ready && waStickerImage.fitHeight > 0
+                                                ? waStickerImage.fitHeight : 156
+
+                        AnimatedImage {
+                            id: waStickerImage
+                            property bool restarting: false
+                            function restart() {
+                                restarting = true
+                                currentFrame = 0
+                                Qt.callLater(() => { waStickerImage.restarting = false })
+                            }
+                            anchors.centerIn: parent
+                            source: line.isWaSticker ? line.preview : ""
+                            readonly property real fit: sourceSize.width > 0
+                                ? Math.min(160 / sourceSize.width, 160 / sourceSize.height) : 0
+                            readonly property int fitWidth: Math.round(sourceSize.width * fit)
+                            readonly property int fitHeight: Math.round(sourceSize.height * fit)
+                            width: fitWidth > 0 ? fitWidth : 156
+                            height: fitHeight > 0 ? fitHeight : 156
+                            fillMode: Image.PreserveAspectFit
+                            playing: visible && status === Image.Ready && !restarting
+                            asynchronous: true
+                            smooth: true
+                            TapHandler {
+                                onTapped: {
+                                    if (line.preview !== "") {
+                                        line.ListView.view.openStickerViewer({
+                                            messageId: line.messageId,
+                                            preview: line.preview,
+                                            localPath: line.localPath,
+                                            hasAudio: hasStickerAudio
+                                        })
+                                    } else if (line.transferState === "failed" || line.transferState === "remote") {
+                                        backend.downloadFile(line.messageId)
+                                    }
+                                }
+                            }
+                        }
+
+                        BusyIndicator {
+                            anchors.centerIn: parent
+                            width: 28
+                            height: 28
+                            running: line.isWaSticker && waStickerImage.status !== Image.Ready
+                                     && line.transferState !== "failed"
+                            visible: running
+                        }
+
+                        Rectangle {
+                            visible: line.isWaSticker && waStickerImage.status !== Image.Ready
+                                     && line.transferState === "failed"
+                            anchors.centerIn: parent
+                            width: 44
+                            height: 44
+                            radius: 22
+                            color: Qt.alpha(line.ui.background, 0.8)
+                            border.color: line.ui.border
+                            AppIcon {
+                                anchors.centerIn: parent
+                                implicitWidth: 20
+                                implicitHeight: 20
+                                name: "download"
+                                color: line.ui.foreground
+                            }
+                            TapHandler { onTapped: backend.downloadFile(line.messageId) }
+                        }
+
+                        // Sound button for animated stickers with audio.
+                        Rectangle {
+                            id: stickerAudioBtn
+                            visible: hasStickerAudio
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 4
+                            width: 30
+                            height: 30
+                            radius: 15
+                            readonly property bool lit: line.pointerOver(stickerAudioBtn)
+                            readonly property bool playingNow: activeVoiceState === "playing"
+                            color: playingNow
+                                   ? line.ui.accent
+                                   : Qt.rgba(0, 0, 0, lit ? 0.78 : 0.62)
+                            border.color: playingNow ? line.ui.accent : Qt.rgba(1, 1, 1, lit ? 0.55 : 0.25)
+                            border.width: 1
+                            AppIcon {
+                                anchors.centerIn: parent
+                                implicitWidth: 16
+                                implicitHeight: 16
+                                name: "volume"
+                                color: stickerAudioBtn.playingNow ? line.ui.accentText : "white"
+                            }
+                            TapHandler { onTapped: backend.toggleVoice(line.messageId) }
+                        }
+                    }
+
+                    // ZapFast-style image & video card: clean rounded media with no
+                    // filename bar; blurred preview + download button before download,
+                    // crisp full image or video thumbnail + play button once downloaded,
+                    // and compact translucent timestamp pill in the bottom-right corner.
+                    Rectangle {
                         id: pictureCard
-                        visible: line.preview !== "" && picture.status === Image.Ready
+                        visible: !line.isWaSticker && line.preview !== "" && picture.status === Image.Ready
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(260, picture.implicitWidth > 0
-                                                ? width * picture.implicitHeight / picture.implicitWidth : 0)
+                        Layout.preferredHeight: Math.min(360, Math.max(120, picture.implicitWidth > 0
+                                                ? width * picture.implicitHeight / picture.implicitWidth : 180))
+                        radius: Math.max(2, theme.radius - 2)
+                        color: Qt.rgba(0, 0, 0, 0.2)
+                        clip: true
 
                         Image {
                             id: picture
                             anchors.fill: parent
                             source: line.preview
-                            sourceSize.width: 700
+                            sourceSize.width: 720
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             smooth: true
                             mipmap: Qt.platform.os !== "android"
                             TapHandler {
                                 onTapped: {
-                                    if (line.localPath !== "")
-                                        backend.openFile(line.localPath)
+                                    if (line.transferState === "done")
+                                        line.ListView.view.openMediaViewer(line.messageId)
                                     else if (line.transferState === "remote" || line.transferState === "failed")
                                         backend.downloadFile(line.messageId)
                                 }
                             }
                         }
 
-                        // Centered download button over blurred WhatsApp previews before download.
+                        // Centered download button over blurred previews before download.
                         Rectangle {
-                            visible: line.localPath === "" && (line.transferState === "remote" || line.transferState === "failed")
+                            visible: line.transferState === "remote" || line.transferState === "failed"
                             anchors.centerIn: parent
-                            anchors.verticalCenterOffset: -18
-                            width: 48
-                            height: 48
-                            radius: 24
+                            width: 50
+                            height: 50
+                            radius: 25
                             color: Qt.rgba(0, 0, 0, 0.62)
-                            border.color: Qt.rgba(1, 1, 1, 0.25)
+                            border.color: Qt.rgba(1, 1, 1, 0.28)
+                            border.width: 1
                             AppIcon {
                                 anchors.centerIn: parent
                                 implicitWidth: 22
@@ -452,70 +1330,109 @@ Item {
                                 name: "download"
                                 color: "white"
                             }
-                            TapHandler { onTapped: backend.downloadFile(line.messageId) }
                         }
 
+                        // Centered play button over downloaded videos.
                         Rectangle {
-                            id: pictureBar
+                            visible: isVideoMedia && line.transferState === "done"
+                            anchors.centerIn: parent
+                            width: 52
+                            height: 52
+                            radius: 26
+                            color: Qt.rgba(0, 0, 0, 0.62)
+                            border.color: Qt.rgba(1, 1, 1, 0.32)
+                            border.width: 1
+                            AppIcon {
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: 2
+                                implicitWidth: 22
+                                implicitHeight: 22
+                                name: "play"
+                                color: "white"
+                            }
+                        }
+
+                        // Centered spinner while downloading or uploading.
+                        Rectangle {
+                            visible: line.busy
+                            anchors.centerIn: parent
+                            width: 48
+                            height: 48
+                            radius: 24
+                            color: Qt.rgba(0, 0, 0, 0.62)
+                            BusyIndicator {
+                                anchors.centerIn: parent
+                                width: 26
+                                height: 26
+                                running: line.busy
+                            }
+                        }
+
+                        // Bottom-left info pill (file size before download, or video duration).
+                        Rectangle {
+                            readonly property string infoText: {
+                                const parts = []
+                                if (isVideoMedia && videoSeconds > 0)
+                                    parts.push(formatDuration(videoSeconds))
+                                if ((line.transferState === "remote" || line.transferState === "failed") && line.fileSize !== "")
+                                    parts.push(line.fileSize)
+                                return parts.join(" · ")
+                            }
+                            visible: infoText !== ""
                             anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 6
+                            implicitWidth: mediaInfoLabel.implicitWidth + 14
+                            implicitHeight: 20
+                            radius: 10
+                            color: Qt.rgba(0, 0, 0, 0.60)
+                            Label {
+                                id: mediaInfoLabel
+                                anchors.centerIn: parent
+                                text: parent.infoText
+                                color: "white"
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        // Bottom-right translucent timestamp pill (ZapFast style) when
+                        // there is no caption or reaction row below the media.
+                        Rectangle {
+                            visible: bubble.overlayStamp
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
-                            height: 46
-                            clip: true
-                            color: Qt.rgba(0, 0, 0, 0.6)
-
+                            anchors.margins: 6
+                            implicitWidth: mediaStampRow.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 10
+                            color: Qt.rgba(0, 0, 0, 0.60)
                             RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 4
-                                spacing: 4
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    spacing: 0
-                                    Label {
-                                        visible: !hasCaption
-                                        Layout.fillWidth: true
-                                        text: line.body
-                                        color: "white"
-                                        font.pixelSize: 12
-                                        maximumLineCount: 1
-                                        elide: Text.ElideMiddle
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: line.fileDetails
-                                        color: Qt.rgba(1, 1, 1, hasCaption ? 0.9 : 0.75)
-                                        font.pixelSize: hasCaption ? 12 : 11
-                                        maximumLineCount: 1
-                                        elide: Text.ElideRight
-                                    }
+                                id: mediaStampRow
+                                anchors.centerIn: parent
+                                spacing: 3
+                                Label {
+                                    text: translator.language, line.stamp.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                                    color: "white"
+                                    font.pixelSize: 11
                                 }
-                                Repeater {
-                                    model: line.fileActions
-                                    delegate: IconButton {
-                                        id: pictureAction
-                                        required property var modelData
-                                        implicitWidth: 34
-                                        implicitHeight: 34
-                                        pointerOver: line.pointerOver(pictureAction)
-                                        iconName: modelData.icon
-                                        description: modelData.label
-                                        ink: "white"
-                                        framed: true
-                                        frameColor: Qt.rgba(1, 1, 1, 0.14)
-                                        onClicked: line.runFileAction(modelData.action)
-                                    }
+                                AppIcon {
+                                    visible: line.outgoing
+                                    implicitWidth: 14
+                                    implicitHeight: 14
+                                    name: line.sendState === 0 ? "delivery-pending" : line.sendState === 1 ? "delivery-tick" : "delivery-ticks"
+                                    color: line.sendState === 3 ? "#62b5ff" : Qt.rgba(1, 1, 1, 0.9)
                                 }
                             }
-                            // Progress along the very bottom while it moves.
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                visible: line.busy
-                                width: parent.width * line.progress
-                                height: 3
-                                color: line.ui.accent
-                            }
+                        }
+
+                        // Thin progress bar along the bottom edge while transferring.
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            visible: line.busy
+                            width: parent.width * line.progress
+                            height: 3
+                            color: line.ui.accent
                         }
                     }
 
@@ -525,10 +1442,15 @@ Item {
                         visible: pictureCard.visible && hasCaption
                         Layout.fillWidth: true
                         Layout.topMargin: 6
-                        text: line.body
+                        text: backend.formatMessage(line.body, line.ui.accent, line.ui.muted)
+                        textFormat: Text.RichText
                         color: line.ui.foreground
-                        font.pixelSize: 14
+                        font.pixelSize: {
+                            const c = backend.emojiOnlyCount(line.body)
+                            return (c >= 1 && c <= 3) ? 35 : 14
+                        }
                         wrapMode: Text.Wrap
+                        onLinkActivated: link => backend.openLink(link)
                     }
 
                     // WhatsApp voice / audio message player (ZapFast-style): play/pause
@@ -726,7 +1648,7 @@ Item {
                     // Any other file: its kind, name, and size, with the actions on
                     // the right, as in Gajim.
                     RowLayout {
-                        visible: !pictureCard.visible && !voiceCard.visible
+                        visible: !pictureCard.visible && !voiceCard.visible && !waStickerCard.visible
                         Layout.fillWidth: true
                         spacing: 12
 
@@ -832,6 +1754,7 @@ Item {
             // aligned to the bottom-right corner on the same row.
             RowLayout {
                 id: footerRow
+                visible: !bubble.overlayStamp
                 Layout.fillWidth: true
                 spacing: 8
 
@@ -851,18 +1774,27 @@ Item {
                             delegate: Rectangle {
                                 id: chip
                                 required property var modelData
-                                implicitWidth: chipLabel.implicitWidth + 16
-                                implicitHeight: 24
+                                implicitWidth: chipRow.implicitWidth + 14
+                                implicitHeight: 26
                                 radius: Math.min(4, theme.radius)
                                 readonly property bool lit: line.pointerOver(chip)
                                 color: modelData.mine ? Qt.alpha(line.ui.accent, lit ? 0.4 : 0.25) : lit ? line.ui.hover : line.ui.background
                                 border.color: modelData.mine ? line.ui.accent : line.ui.border
-                                Label {
-                                    id: chipLabel
+                                Row {
+                                    id: chipRow
                                     anchors.centerIn: parent
-                                    text: "%1 %2".arg(chip.modelData.emoji).arg(chip.modelData.count)
-                                    color: line.ui.foreground
-                                    font.pixelSize: 12
+                                    spacing: 4
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: chip.modelData.emoji
+                                        font.pixelSize: 15
+                                    }
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: String(chip.modelData.count)
+                                        color: line.ui.foreground
+                                        font.pixelSize: 12
+                                    }
                                 }
                                 ToolTip.visible: lit
                                 ToolTip.text: chip.modelData.who
@@ -873,7 +1805,7 @@ Item {
                         Rectangle {
                             id: addChip
                             implicitWidth: 34
-                            implicitHeight: 24
+                            implicitHeight: 26
                             radius: Math.min(4, theme.radius)
                             readonly property bool lit: line.pointerOver(addChip)
                             color: lit ? line.ui.hover : line.ui.background
@@ -970,8 +1902,8 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 layoutDirection: line.outgoing ? Qt.RightToLeft : Qt.LeftToRight
                 spacing: 2
-                // Not while dragging a selection across it.
-                readonly property bool shown: lineHover.hovered && !pointer.pressed
+                // Not while dragging a selection across it, or on deleted messages.
+                readonly property bool shown: lineHover.hovered && !pointer.pressed && !line.isRevokedCard
                 opacity: shown ? 1 : 0
                 enabled: shown
                 Behavior on opacity { NumberAnimation { duration: 90 } }
@@ -1137,6 +2069,7 @@ Item {
                 return true
             const over = item => item && item.visible && item.contains(mapToItem(item, x, y))
             return over(quoteLoader.item) || over(reactionLoader.item)
+                || over(stickerLoader.item) || over(waCardLoader.item)
         }
 
         // Covering the bubble, this area's cursor is the one that shows, so
@@ -1151,18 +2084,23 @@ Item {
                 return rx.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
             }
             if (line.kind === "text") {
-                if (over(quoteLoader.item))
+                if (over(quoteLoader.item) || over(stickerLoader.item))
                     return Qt.PointingHandCursor
+                if (over(waCardLoader.item))
+                    return line.isPassiveCard ? Qt.ArrowCursor : Qt.PointingHandCursor
                 const point = mapToItem(bodyText, x, y)
                 return over(bodyText) && bodyText.linkAt(point.x, point.y) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
             }
             const fl = fileLoader.item
             if (fl) {
                 if (over(fl.voicePlayBtn) || over(fl.voiceSpeedBtn)
+                    || over(fl.stickerAudioBtn)
+                    || over(fl.waStickerCard)
                     || (line.localPath !== "" && over(fl.waveArea)))
                     return Qt.PointingHandCursor
-                if (over(fl.pictureCard) && !over(fl.pictureBar)
-                    && (line.localPath !== "" || line.transferState === "remote" || line.transferState === "failed"))
+                if (over(fl.pictureCard)
+                    && (line.localPath !== "" || line.transferState === "done"
+                        || line.transferState === "remote" || line.transferState === "failed"))
                     return Qt.PointingHandCursor
                 if (line.localPath !== "" && (over(fl.fileBadge) || over(fl.fileName)))
                     return Qt.PointingHandCursor
@@ -1334,7 +2272,7 @@ Item {
                             width: 34
                             height: 34
                             text: modelData
-                            font.pixelSize: 18
+                            font.pixelSize: 20
                             background: Rectangle {
                                 radius: Math.min(4, theme.radius)
                                 color: parent.hovered ? line.ui.hover : "transparent"

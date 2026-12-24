@@ -113,6 +113,10 @@ public:
     // it, once the upload is done.
     void setLink(qint64 id, const QString &url, const QString &xmppId);
     void setSender(qint64 id, const QString &sender);
+    // Replaces a message with a deleted-for-everyone placeholder and drops its
+    // local attachment metadata and reactions.
+    void revoke(qint64 id, const QString &peer, const QString &messageId,
+                const QString &body, const QString &url);
     // When the newest line of a conversation was written, or invalid.
     QDateTime lastStamp(const QString &peer) const;
 

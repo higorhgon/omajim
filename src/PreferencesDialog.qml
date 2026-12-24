@@ -21,6 +21,8 @@ AppDialog {
         openOnMessageBox.checked = backend.openOnMessage
         textSmileysBox.checked = backend.textSmileys
         readMarkersBox.checked = backend.sendReadMarkers
+        autoDownloadImagesBox.checked = backend.autoDownloadImages
+        autoDownloadVideosBox.checked = backend.autoDownloadVideos
         closeChoice.value = backend.closeAction
         dateChoice.value = backend.dateFormat
         dateSelect.value = backend.dateFormat
@@ -39,6 +41,8 @@ AppDialog {
         backend.openOnMessage = openOnMessageBox.checked
         backend.textSmileys = textSmileysBox.checked
         backend.sendReadMarkers = readMarkersBox.checked
+        backend.autoDownloadImages = autoDownloadImagesBox.checked
+        backend.autoDownloadVideos = autoDownloadVideosBox.checked
         backend.closeAction = closeChoice.value
         backend.dateFormat = dateChoice.value
         if (updater.supported)
@@ -305,6 +309,20 @@ AppDialog {
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Show text smileys like :) and :beer: as emoji")
+            }
+
+            Section { text: qsTr("Auto-download media").toUpperCase() }
+            AppCheckBox {
+                id: autoDownloadImagesBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                text: qsTr("Download images automatically")
+            }
+            AppCheckBox {
+                id: autoDownloadVideosBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                text: qsTr("Download videos automatically")
             }
         }
     }

@@ -15,6 +15,8 @@ Popup {
 
     // Someone to name in the message field, as Gajim's "Mention…".
     signal mentioned(string nickname)
+    signal contactInfoRequested(string jid)
+    signal photoViewRequested(string title, string imageUrl, string localPath)
     function mention(nickname) {
         close()
         mentioned(nickname)
@@ -125,12 +127,16 @@ Popup {
                 id: row
                 required property var modelData
                 width: ListView.view.width
-                implicitHeight: 34
+                implicitHeight: 38
                 leftPadding: 10
                 rightPadding: 4
                 topPadding: 0
                 bottomPadding: 0
                 focusPolicy: Qt.NoFocus
+                Component.onCompleted: {
+                    if (backend.protocol === "whatsapp" && row.modelData.avatar === "" && row.modelData.jid !== "")
+                        backend.requestAvatar(row.modelData.jid)
+                }
                 // In WhatsApp groups, clicking a participant opens a direct chat;
                 // in XMPP rooms, it mentions them in the message field.
                 onClicked: {
@@ -149,6 +155,15 @@ Popup {
                 }
                 contentItem: RowLayout {
                     spacing: 8
+                    ContactAvatar {
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 26
+                        implicitHeight: 26
+                        jid: row.modelData.jid !== "" ? row.modelData.jid : row.modelData.nickname
+                        name: row.modelData.nickname
+                        source: row.modelData.avatar || ""
+                        presence: ""
+                    }
                     Label {
                         Layout.fillWidth: true
                         text: row.modelData.self ? qsTr("%1 (you)").arg(row.modelData.nickname) : row.modelData.nickname
@@ -187,10 +202,51 @@ Popup {
         readonly property bool isModerator: person.role === "moderator"
         readonly property bool isMember: person.affiliation === "member"
         readonly property bool aboveUs: person.affiliation === "owner" || person.affiliation === "admin"
+        readonly property bool hasJid: (person.jid || "") !== ""
+        readonly property bool hasAvatar: (person.avatar || "") !== ""
 
+        AppMenuItem {
+            visible: personMenu.hasJid
+            height: visible ? implicitHeight : 0
+            text: qsTr("Contact info")
+            onTriggered: {
+                const jid = personMenu.person.jid
+                panel.close()
+                panel.contactInfoRequested(jid)
+            }
+        }
+        AppMenuItem {
+            visible: personMenu.hasJid
+            height: visible ? implicitHeight : 0
+            text: qsTr("Chat")
+            onTriggered: {
+                const jid = personMenu.person.jid
+                panel.close()
+                backend.openChat(jid)
+            }
+        }
+        AppMenuItem {
+            visible: personMenu.hasAvatar
+            height: visible ? implicitHeight : 0
+            text: qsTr("View photo")
+            onTriggered: {
+                const p = personMenu.person
+                panel.close()
+                panel.photoViewRequested(p.nickname || "", p.avatar || "", backend.localPath(p.avatar || ""))
+            }
+        }
         AppMenuItem {
             text: qsTr("Mention")
             onTriggered: panel.mention(personMenu.person.nickname)
+        }
+        AppMenuItem {
+            visible: personMenu.hasJid
+            height: visible ? implicitHeight : 0
+            text: backend.protocol === "whatsapp" ? qsTr("Copy number") : qsTr("Copy address")
+            onTriggered: {
+                const details = backend.contactDetails(personMenu.person.jid)
+                backend.copyText(details.phone || personMenu.person.jid)
+            }
         }
         AppMenuSeparator {
             visible: panel.moderates

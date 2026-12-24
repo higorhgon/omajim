@@ -58,6 +58,7 @@ public:
     void markReadUpTo(const QDateTime &stamp);
     void setLink(qint64 id, const QString &url, const QString &xmppId);
     void applyCorrection(qint64 id, const QString &body, const QString &xhtml = {});
+    void revoke(qint64 id, const QString &body, const QString &url);
     // A picture to show for a file line, as a local path; not kept in the
     // history, since it's rebuilt from the files on disk.
     void setPreview(qint64 id, const QString &path);

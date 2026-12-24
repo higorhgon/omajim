@@ -342,233 +342,327 @@ ApplicationWindow {
         // The account on screen, in the middle like Hype's deck title; a
         // click lists them all, each connected on its own. Our status is at
         // the foot of the sidebar.
-        ItemDelegate {
-            id: accountButton
+        RowLayout {
+            id: accountSwitcher
             visible: accounts.list.length > 0
-            clip: true
             readonly property real desktopRoom: Math.max(0, topBar.width - 2 * (Math.max(actions.width, logo.width) + win.inset + 20))
             readonly property real compactRoom: Math.max(0, (actions.visible ? actions.x - 8 : topBar.width - win.inset) - win.inset)
+            readonly property var unreadOthers: accounts.list.filter(a => !a.current && (a.unread || 0) > 0)
+            readonly property int othersUnreadTotal: {
+                let sum = 0
+                for (let i = 0; i < unreadOthers.length; ++i)
+                    sum += unreadOthers[i].unread || 0
+                return sum
+            }
+            function protocolTag(proto) {
+                return proto === "whatsapp" ? "WhatsApp" : "XMPP"
+            }
+            function accountDisplay(jid, proto) {
+                if (jid === "")
+                    return qsTr("New account")
+                if (proto === "whatsapp" && jid.endsWith("@s.whatsapp.net"))
+                    return "+" + jid.slice(0, jid.indexOf("@"))
+                return jid
+            }
+
             anchors.verticalCenter: parent.verticalCenter
             anchors.horizontalCenter: win.compact ? undefined : parent.horizontalCenter
             anchors.left: win.compact ? parent.left : undefined
             anchors.leftMargin: win.compact ? win.inset : 0
             width: Math.min(implicitWidth, win.compact ? compactRoom : desktopRoom)
-            height: 40
-            leftPadding: win.compact ? 4 : 12
-            rightPadding: 8
-            // The style's own vertical padding would push the row off center.
-            topPadding: 0
-            bottomPadding: 0
-            focusPolicy: Qt.NoFocus
-            Accessible.name: qsTr("Accounts")
-            // Below, its right edge with the button's.
-            onClicked: accountMenu.toggle(accountButton, accountButton.width - accountMenu.implicitWidth,
-                                          accountButton.height + 4)
-            background: Rectangle {
-                radius: theme.radius
-                color: accountButton.hovered || accountMenu.visible ? win.ui.hover : "transparent"
-            }
-            contentItem: RowLayout {
-                spacing: 6
-                Label {
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    elide: Text.ElideRight
-                    text: backend.jid !== "" ? backend.jid : qsTr("New account")
-                    color: win.ui.foreground
+            spacing: 8
+
+            ItemDelegate {
+                id: accountButton
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: 40
+                leftPadding: win.compact ? 4 : 10
+                rightPadding: 8
+                // The style's own vertical padding would push the row off center.
+                topPadding: 0
+                bottomPadding: 0
+                focusPolicy: Qt.NoFocus
+                Accessible.name: qsTr("Accounts")
+                onClicked: accountMenu.toggle(accountButton, 0, accountButton.height + 4)
+                background: Rectangle {
+                    radius: theme.radius
+                    color: accountButton.hovered || accountMenu.visible ? win.ui.hover : "transparent"
                 }
-                AppIcon {
-                    Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: 16
-                    implicitHeight: 16
-                    name: "chevron-down"
-                    color: win.ui.muted
-                }
-                // Messages waiting on the other accounts (not the active one).
-                Rectangle {
-                    id: othersBadge
-                    readonly property int others: accounts.totalUnread - backend.contacts.totalUnread
-                    visible: others > 0
-                    Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: Math.max(18, othersLabel.implicitWidth + 8)
-                    implicitHeight: 18
-                    radius: 9
-                    color: win.ui.accent
-                    HoverHandler { id: othersHover }
-                    ToolTip.visible: othersHover.hovered
-                    ToolTip.delay: 250
-                    ToolTip.text: qsTr("%n unread message(s) in other accounts", "", othersBadge.others)
+                contentItem: RowLayout {
+                    spacing: 8
+                    // Protocol badge matching omapass's vault list tag style.
+                    Rectangle {
+                        visible: backend.jid !== ""
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: activeProtoLabel.implicitWidth + 14
+                        implicitHeight: 20
+                        radius: Math.min(3, theme.radius)
+                        color: "transparent"
+                        border.width: 1
+                        border.color: win.ui.border
+                        Label {
+                            id: activeProtoLabel
+                            anchors.centerIn: parent
+                            text: accountSwitcher.protocolTag(backend.protocol)
+                            color: win.ui.muted
+                            font.pixelSize: 11
+                        }
+                    }
                     Label {
-                        id: othersLabel
-                        anchors.centerIn: parent
-                        text: parent.others
-                        color: win.ui.accentText
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
+                        elide: Text.ElideRight
+                        text: accountSwitcher.accountDisplay(backend.jid, backend.protocol)
+                        color: win.ui.foreground
+                    }
+                    AppIcon {
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        name: "chevron-down"
+                        color: win.ui.muted
+                    }
+                }
+
+                // A popup, not a Menu: a Menu re-adds the lines of a changed
+                // list at its end, below "Add another account".
+                Popup {
+                    id: accountMenu
+                    property double closedAt: 0
+                    // As AppMenu's: the press that closed it doesn't reopen it.
+                    function toggle(button, x, y) {
+                        if (visible)
+                            close()
+                        else if (Date.now() - closedAt > 300) {
+                            accountMenu.x = x
+                            accountMenu.y = y
+                            open()
+                        }
+                    }
+                    onClosed: closedAt = Date.now()
+                    padding: 6
+                    margins: 8
+                    modal: true
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                    Overlay.modal: Rectangle { color: "transparent" }
+                    enter: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+                            NumberAnimation { property: "scale"; from: 0.94; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    exit: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 100; easing.type: Easing.InCubic }
+                            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 100; easing.type: Easing.InCubic }
+                        }
+                    }
+                    background: Rectangle {
+                        color: win.ui.panel
+                        border.color: win.ui.border
+                        radius: theme.radius
+                    }
+                    contentItem: ColumnLayout {
+                    spacing: 0
+                    Repeater {
+                        model: accounts.list
+                        // Protocol badge, address, unread count and shortcut; a click switches account.
+                        ItemDelegate {
+                            id: accountItem
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            implicitHeight: 34
+                            leftPadding: 10
+                            rightPadding: 12
+                            topPadding: 0
+                            bottomPadding: 0
+                            focusPolicy: Qt.NoFocus
+                            implicitWidth: leftPadding + accountRow.implicitWidth + rightPadding
+                            onClicked: {
+                                accountMenu.close()
+                                accounts.select(modelData.jid)
+                            }
+                            background: Rectangle {
+                                radius: Math.min(4, theme.radius)
+                                color: accountItem.modelData.current ? Qt.alpha(win.ui.accent, 0.15)
+                                     : accountItem.hovered ? win.ui.hover : "transparent"
+                            }
+                            contentItem: RowLayout {
+                                id: accountRow
+                                spacing: 10
+                                Rectangle {
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: itemProtoLabel.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: Math.min(3, theme.radius)
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: accountItem.modelData.current
+                                                  ? Qt.alpha(win.ui.accent, 0.55) : win.ui.border
+                                    Label {
+                                        id: itemProtoLabel
+                                        anchors.centerIn: parent
+                                        text: accountSwitcher.protocolTag(accountItem.modelData.protocol)
+                                        color: accountItem.modelData.current ? win.ui.foreground : win.ui.muted
+                                        font.pixelSize: 11
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: accountSwitcher.accountDisplay(accountItem.modelData.jid, accountItem.modelData.protocol)
+                                    color: accountItem.modelData.enabled ? win.ui.foreground : win.ui.muted
+                                    font.pixelSize: 13
+                                    font.weight: accountItem.modelData.current ? Font.DemiBold : Font.Normal
+                                }
+                                Rectangle {
+                                    visible: (accountItem.modelData.unread || 0) > 0
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: Math.max(18, acctUnreadLabel.implicitWidth + 8)
+                                    implicitHeight: 18
+                                    radius: 9
+                                    color: win.ui.accent
+                                    Label {
+                                        id: acctUnreadLabel
+                                        anchors.centerIn: parent
+                                        text: accountItem.modelData.unread || 0
+                                        color: win.ui.accentText
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+                                Label {
+                                    visible: accountItem.index < 9
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: "Ctrl+" + (accountItem.index + 1)
+                                    color: win.ui.muted
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 5
+                        Layout.bottomMargin: 5
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                        implicitHeight: 1
+                        color: win.ui.border
+                    }
+                    ItemDelegate {
+                        id: manageItem
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        leftPadding: 12
+                        topPadding: 0
+                        bottomPadding: 0
+                        focusPolicy: Qt.NoFocus
+                        onClicked: {
+                            accountMenu.close()
+                            accountsDialog.open()
+                        }
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: manageItem.hovered ? win.ui.hover : "transparent"
+                        }
+                        contentItem: Label {
+                            text: qsTr("Manage accounts…")
+                            color: win.ui.foreground
+                            font.pixelSize: 13
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    ItemDelegate {
+                        id: addItem
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        leftPadding: 12
+                        topPadding: 0
+                        bottomPadding: 0
+                        focusPolicy: Qt.NoFocus
+                        enabled: !accounts.adding
+                        onClicked: {
+                            accountMenu.close()
+                            accounts.addAccount()
+                        }
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: addItem.hovered && addItem.enabled ? win.ui.hover : "transparent"
+                        }
+                        contentItem: Label {
+                            text: qsTr("Add another account…")
+                            color: win.ui.foreground
+                            opacity: addItem.enabled ? 1 : 0.4
+                            font.pixelSize: 13
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                     }
                 }
             }
 
-            // A popup, not a Menu: a Menu re-adds the lines of a changed
-            // list at its end, below "Add another account".
-            Popup {
-                id: accountMenu
-                property double closedAt: 0
-                // As AppMenu's: the press that closed it doesn't reopen it.
-                function toggle(button, x, y) {
-                    if (visible)
-                        close()
-                    else if (Date.now() - closedAt > 300) {
-                        accountMenu.x = x
-                        accountMenu.y = y
-                        open()
+            // Separate quick-switch pill showing unread messages in OTHER accounts,
+            // explicitly labeled so it is never confused with the active account.
+            Rectangle {
+                id: othersBadge
+                visible: accountSwitcher.othersUnreadTotal > 0
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: othersRow.implicitWidth + 14
+                implicitHeight: 26
+                radius: Math.min(4, theme.radius)
+                color: othersMouse.containsMouse ? win.ui.hover : win.ui.button
+                border.width: 1
+                border.color: othersMouse.containsMouse ? win.ui.accent : win.ui.border
+
+                RowLayout {
+                    id: othersRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        visible: !win.compact
+                        text: accountSwitcher.unreadOthers.length === 1
+                              ? accountSwitcher.protocolTag(accountSwitcher.unreadOthers[0].protocol)
+                              : qsTr("%n accounts", "", accountSwitcher.unreadOthers.length)
+                        color: win.ui.muted
+                        font.pixelSize: 11
                     }
-                }
-                onClosed: closedAt = Date.now()
-                padding: 6
-                margins: 8
-                modal: true
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                Overlay.modal: Rectangle { color: "transparent" }
-                enter: Transition {
-                    ParallelAnimation {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
-                        NumberAnimation { property: "scale"; from: 0.94; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
-                    }
-                }
-                exit: Transition {
-                    ParallelAnimation {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 100; easing.type: Easing.InCubic }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 100; easing.type: Easing.InCubic }
-                    }
-                }
-                background: Rectangle {
-                    color: win.ui.panel
-                    border.color: win.ui.border
-                    radius: theme.radius
-                }
-                contentItem: ColumnLayout {
-                spacing: 0
-                Repeater {
-                    model: accounts.list
-                    // The address and its shortcut; a click shows the
-                    // account. The rest is in Manage accounts.
-                    ItemDelegate {
-                        id: accountItem
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
-                        implicitHeight: 32
-                        leftPadding: 12
-                        rightPadding: 12
-                        topPadding: 0
-                        bottomPadding: 0
-                        focusPolicy: Qt.NoFocus
-                        implicitWidth: leftPadding + accountRow.implicitWidth + rightPadding
-                        onClicked: {
-                            accountMenu.close()
-                            accounts.select(modelData.jid)
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: accountItem.modelData.current ? Qt.alpha(win.ui.accent, 0.15)
-                                 : accountItem.hovered ? win.ui.hover : "transparent"
-                        }
-                        contentItem: RowLayout {
-                            id: accountRow
-                            spacing: 12
-                            Label {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: accountItem.modelData.jid
-                                color: accountItem.modelData.enabled ? win.ui.foreground : win.ui.muted
-                                font.pixelSize: 13
-                                font.weight: accountItem.modelData.current ? Font.DemiBold : Font.Normal
-                            }
-                            Rectangle {
-                                visible: (accountItem.modelData.unread || 0) > 0
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: Math.max(18, acctUnreadLabel.implicitWidth + 8)
-                                implicitHeight: 18
-                                radius: 9
-                                color: win.ui.accent
-                                Label {
-                                    id: acctUnreadLabel
-                                    anchors.centerIn: parent
-                                    text: accountItem.modelData.unread || 0
-                                    color: win.ui.accentText
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
-                                }
-                            }
-                            Label {
-                                visible: accountItem.index < 9
-                                Layout.alignment: Qt.AlignVCenter
-                                text: "Ctrl+" + (accountItem.index + 1)
-                                color: win.ui.muted
-                                font.pixelSize: 12
-                            }
+                    Rectangle {
+                        implicitWidth: Math.max(18, othersLabel.implicitWidth + 8)
+                        implicitHeight: 18
+                        radius: 9
+                        color: win.ui.accent
+                        Label {
+                            id: othersLabel
+                            anchors.centerIn: parent
+                            text: accountSwitcher.othersUnreadTotal
+                            color: win.ui.accentText
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
                         }
                     }
                 }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 5
-                    Layout.bottomMargin: 5
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 6
-                    implicitHeight: 1
-                    color: win.ui.border
-                }
-                ItemDelegate {
-                    id: manageItem
-                    Layout.fillWidth: true
-                    implicitHeight: 32
-                    leftPadding: 12
-                    topPadding: 0
-                    bottomPadding: 0
-                    focusPolicy: Qt.NoFocus
+                MouseArea {
+                    id: othersMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        accountMenu.close()
-                        accountsDialog.open()
-                    }
-                    background: Rectangle {
-                        radius: Math.min(4, theme.radius)
-                        color: manageItem.hovered ? win.ui.hover : "transparent"
-                    }
-                    contentItem: Label {
-                        text: qsTr("Manage accounts…")
-                        color: win.ui.foreground
-                        font.pixelSize: 13
-                        verticalAlignment: Text.AlignVCenter
+                        if (accountSwitcher.unreadOthers.length === 1)
+                            accounts.select(accountSwitcher.unreadOthers[0].jid)
+                        else
+                            accountMenu.toggle(accountButton, 0, accountButton.height + 4)
                     }
                 }
-                ItemDelegate {
-                    id: addItem
-                    Layout.fillWidth: true
-                    implicitHeight: 32
-                    leftPadding: 12
-                    topPadding: 0
-                    bottomPadding: 0
-                    focusPolicy: Qt.NoFocus
-                    enabled: !accounts.adding
-                    onClicked: {
-                        accountMenu.close()
-                        accounts.addAccount()
-                    }
-                    background: Rectangle {
-                        radius: Math.min(4, theme.radius)
-                        color: addItem.hovered && addItem.enabled ? win.ui.hover : "transparent"
-                    }
-                    contentItem: Label {
-                        text: qsTr("Add another account…")
-                        color: win.ui.foreground
-                        opacity: addItem.enabled ? 1 : 0.4
-                        font.pixelSize: 13
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                }
-                }
+                ToolTip.visible: othersMouse.containsMouse
+                ToolTip.delay: 250
+                ToolTip.text: accountSwitcher.unreadOthers.length === 1
+                              ? qsTr("Switch to %1 (%n unread)", "", accountSwitcher.othersUnreadTotal)
+                                    .arg(accountSwitcher.protocolTag(accountSwitcher.unreadOthers[0].protocol))
+                              : qsTr("%n unread message(s) in other accounts", "", accountSwitcher.othersUnreadTotal)
             }
         }
 
@@ -869,6 +963,12 @@ ApplicationWindow {
                 }
                 ChatPane {
                     id: chatPane
+                    onAliasRequested: (jid, alias, rosterName) => {
+                        aliasDialog.jid = jid
+                        aliasDialog.rosterName = rosterName
+                        aliasField.text = alias
+                        aliasDialog.open()
+                    }
                     visible: win.compact ? (workspace.chatSlide > 0 && workspace.searchSlide < 1) : true
                     enabled: win.compact ? (workspace.chatSlide === 1 && workspace.searchSlide === 0) : true
                     x: win.compact ? (1 - workspace.chatSlide) * workspace.width : (contactPane.width + 1)

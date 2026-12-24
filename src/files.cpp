@@ -10,9 +10,29 @@ namespace Files {
 QString safeFileName(const QString &offered) {
     QString name = QFileInfo(QString(offered).replace('\\', '/')).fileName().trimmed();
     name.remove(QChar(0));
+    name.replace('\r', ' ');
+    name.replace('\n', ' ');
+    name = name.simplified();
     while (name.startsWith('.'))
         name.remove(0, 1);
-    return name.isEmpty() ? QStringLiteral("file") : name;
+    if (name.isEmpty())
+        return QStringLiteral("file");
+    // Stay well below the 255-byte filesystem filename limit (ENAMETOOLONG).
+    if (name.toUtf8().size() > 120) {
+        const QFileInfo info(name);
+        QString ext = info.suffix();
+        if (ext.size() > 10 || ext.contains(' '))
+            ext.clear();
+        QString base = ext.isEmpty() ? name : info.completeBaseName();
+        const int limit = ext.isEmpty() ? 120 : 120 - ext.toUtf8().size() - 1;
+        while (!base.isEmpty() && base.toUtf8().size() > limit)
+            base.chop(1);
+        base = base.trimmed();
+        if (base.isEmpty())
+            base = QStringLiteral("file");
+        name = ext.isEmpty() ? base : base + QLatin1Char('.') + ext;
+    }
+    return name;
 }
 
 QString uniquePath(const QString &directory, const QString &fileName) {

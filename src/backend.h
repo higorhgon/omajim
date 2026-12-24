@@ -78,6 +78,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool soundOnMessage READ soundOnMessage WRITE setSoundOnMessage NOTIFY soundOnMessageChanged)
     Q_PROPERTY(bool openOnMessage READ openOnMessage WRITE setOpenOnMessage NOTIFY openOnMessageChanged)
     Q_PROPERTY(bool textSmileys READ textSmileys WRITE setTextSmileys NOTIFY textSmileysChanged)
+    Q_PROPERTY(bool autoDownloadImages READ autoDownloadImages WRITE setAutoDownloadImages NOTIFY autoDownloadChanged)
+    Q_PROPERTY(bool autoDownloadVideos READ autoDownloadVideos WRITE setAutoDownloadVideos NOTIFY autoDownloadChanged)
     Q_PROPERTY(QString closeAction READ closeAction WRITE setCloseAction NOTIFY closeActionChanged)
     // Empty for the system's own format.
     Q_PROPERTY(QString dateFormat READ dateFormat WRITE setDateFormat NOTIFY dateFormatChanged)
@@ -176,6 +178,10 @@ public:
     void setOpenOnMessage(bool on);
     bool textSmileys() const;
     void setTextSmileys(bool on);
+    bool autoDownloadImages() const;
+    void setAutoDownloadImages(bool on);
+    bool autoDownloadVideos() const;
+    void setAutoDownloadVideos(bool on);
     QString closeAction() const;
     void setCloseAction(const QString &action);
     QString dateFormat() const;
@@ -185,6 +191,15 @@ public:
     // ("file:///C:/…"), where gluing "file://" to the path is not a URL.
     Q_INVOKABLE static QString fileUrl(const QString &path);
     Q_INVOKABLE static QString localPath(const QString &url);
+    // Reads WhatsApp WebP EXIF metadata (pack name & publisher) from a sticker file.
+    Q_INVOKABLE static QVariantMap stickerInfo(const QString &path);
+    // Copies a local image file to the system clipboard.
+    Q_INVOKABLE void copyImage(const QString &path) const;
+    // All image & video messages in the open chat, for the ZapFast-style media viewer.
+    Q_INVOKABLE QVariantList chatMediaItems() const;
+    // Contact or group profile details (avatar, phone/JID, recent media, common groups).
+    Q_INVOKABLE QVariantMap contactDetails(const QString &jid) const;
+    Q_INVOKABLE void toggleMute(const QString &jid);
     Q_INVOKABLE QStringList dateFormats() const;
     // A date as the preferences show it, in the format given.
     Q_INVOKABLE QString dateExample(const QString &format) const;
@@ -247,6 +262,9 @@ public:
     Q_INVOKABLE void cancelWhatsAppPairing();
     Q_INVOKABLE void openWhatsAppPhone(const QString &phone);
     Q_INVOKABLE void requestAvatar(const QString &jid);
+    Q_INVOKABLE void voteWhatsAppPoll(qint64 messageId, int optionIndex);
+    Q_INVOKABLE void refreshWhatsAppPoll(qint64 messageId);
+    Q_INVOKABLE QVariantMap pollVoteDetails(qint64 messageId) const;
     Q_INVOKABLE void toggleVoice(qint64 messageId);
     Q_INVOKABLE void seekVoice(qint64 messageId, double fraction);
     Q_INVOKABLE void cycleVoiceSpeed();
@@ -340,6 +358,7 @@ public:
                                       const QVariantMap &smileys = {}, bool forwarded = false,
                                       const QString &xhtml = {}, const QColor &bubble = {},
                                       const QColor &foreground = {}) const;
+    Q_INVOKABLE int emojiOnlyCount(const QString &text) const;
     Q_INVOKABLE void openLink(const QString &url);
     // An xmpp: address (RFC 5122, XEP-0147), from a link in a message or
     // handed over by the desktop. A person's opens the conversation; ?join,
@@ -456,6 +475,7 @@ signals:
     void soundOnMessageChanged();
     void openOnMessageChanged();
     void textSmileysChanged();
+    void autoDownloadChanged();
     void closeActionChanged();
     void dateFormatChanged();
     void todayChanged();
@@ -496,6 +516,7 @@ private:
     void handleWhatsAppMessageFailed(const QString &clientId, const QString &chat,
                                      const QString &error);
     void handleWhatsAppMessageEdited(const QString &chat, const QString &id, const QString &body);
+    void handleWhatsAppMessageRevoked(const QString &chat, const QString &id);
     void handleWhatsAppReaction(const QString &chat, const QString &messageId,
                                 const QString &sender, const QString &emoji);
     void handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
@@ -516,11 +537,22 @@ private:
     void handleWhatsAppVoiceAnalyzed(const QString &id, const QString &chat, int seconds,
                                      const QVariantList &waveform);
     void handleWhatsAppChatFlags(const QString &chat, int muted, int archived);
+    void handleWhatsAppPollVoteRaw(const QString &chat, const QString &pollId, const QString &voter,
+                                   const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
+    void handleWhatsAppPollVoteDecrypted(const QString &chat, const QString &pollId,
+                                         const QString &voter, const QList<int> &choices, qint64 stamp);
+    void handleWhatsAppPollVoted(const QString &chat, const QString &pollId, const QString &voter,
+                                 const QList<int> &choices, bool ok, const QString &error);
+    void applyWhatsAppPollVote(const QString &chat, const QString &pollId,
+                               const QString &voter, const QList<int> &choices);
+    void requestWhatsAppCardRecovery(const HistoryEntry &entry, bool force = false);
     void downloadWhatsAppVoice(qint64 messageId, bool silent = true);
+    void downloadWhatsAppSticker(qint64 messageId, bool silent = true);
+    void downloadWhatsAppStickerAudio(qint64 messageId, bool silent = true);
     void markVoicePlayedLocal(qint64 messageId, bool sendReceipt);
     bool sendWhatsAppMessage(const QString &body);
     void sendWhatsAppFile(const QFileInfo &info);
-    void downloadWhatsAppFile(qint64 messageId);
+    void downloadWhatsAppFile(qint64 messageId, bool silent = false);
     // Changes the status; remember false leaves the saved one as it was.
     void applyStatus(const QString &status, const QString &message, bool remember);
     // An empty server follows the domain's SRV records.
@@ -766,6 +798,15 @@ private:
     QHash<QString, QStringList> m_waUnreadIds;
     QHash<QString, QString> m_waLidToPn;
     QSet<QString> m_waAvatarRequested;
+    struct PendingPollVote {
+        QString voter;
+        QString encPayloadB64;
+        QString encIvB64;
+        qint64 stamp = 0;
+    };
+    QHash<QString, QList<PendingPollVote>> m_waPendingPollVotes;
+    QSet<QString> m_waPollVoting;
+    QSet<qint64> m_waCardRecoveryRequested;
     struct PendingWaContact { QString jid; QString name; bool isBook; };
     QList<PendingWaContact> m_waContactQueue;
     QTimer *m_waContactTimer = nullptr;

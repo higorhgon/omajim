@@ -36,6 +36,9 @@ public:
     Q_INVOKABLE int importFiles(const QStringList &paths);
     Q_INVOKABLE void importWhatsAppStickers();
     Q_INVOKABLE void remove(const QString &shortcut);
+    // Favorite stickers matched by content hash (as in ZapFast).
+    Q_INVOKABLE QString favoriteShortcutForFile(const QString &path) const;
+    Q_INVOKABLE bool toggleFavoriteFile(const QString &path);
     // Called by XMPP PEP sync so remote updates never re-trigger publishing.
     bool addFromSync(const QString &shortcut, const QString &cid, const QByteArray &data);
     void removeByCidFromSync(const QString &cid);

@@ -112,12 +112,13 @@ void WhatsAppClient::sendReaction(const QString &chat, const QString &messageId,
 }
 
 void WhatsAppClient::sendFile(const QString &clientId, const QString &chat, const QString &path,
-                              const QString &caption, bool isImage) {
+                              const QString &caption, bool isImage, bool isSticker) {
     QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("send_file")},
                     {QStringLiteral("client_id"), clientId},
                     {QStringLiteral("chat"), chat},
                     {QStringLiteral("path"), path},
-                    {QStringLiteral("is_image"), isImage}};
+                    {QStringLiteral("is_image"), isImage},
+                    {QStringLiteral("is_sticker"), isSticker}};
     if (!caption.isEmpty())
         cmd.insert(QStringLiteral("caption"), caption);
     sendCommand(cmd);
@@ -224,6 +225,58 @@ void WhatsAppClient::startChat(const QString &phone) {
                  {QStringLiteral("phone"), phone}});
 }
 
+void WhatsAppClient::votePoll(const QString &chat, const QString &pollId, const QString &creator,
+                              const QString &secretB64, const QStringList &options,
+                              const QList<int> &selectedIndices) {
+    QVariantList idxList;
+    idxList.reserve(selectedIndices.size());
+    for (int i : selectedIndices)
+        idxList << i;
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("vote_poll")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("poll_id"), pollId},
+                 {QStringLiteral("creator"), creator},
+                 {QStringLiteral("secret_b64"), secretB64},
+                 {QStringLiteral("options"), options},
+                 {QStringLiteral("selected_indices"), idxList}});
+}
+
+void WhatsAppClient::decryptPollVote(const QString &chat, const QString &pollId,
+                                     const QString &creator, const QString &voter,
+                                     const QString &secretB64, const QStringList &options,
+                                     const QString &encPayloadB64, const QString &encIvB64,
+                                     qint64 stamp) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("decrypt_poll_vote")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("poll_id"), pollId},
+                 {QStringLiteral("creator"), creator},
+                 {QStringLiteral("voter"), voter},
+                 {QStringLiteral("secret_b64"), secretB64},
+                 {QStringLiteral("options"), options},
+                 {QStringLiteral("enc_payload_b64"), encPayloadB64},
+                 {QStringLiteral("enc_iv_b64"), encIvB64},
+                 {QStringLiteral("stamp"), stamp}});
+}
+
+void WhatsAppClient::fetchHistory(const QString &chat, const QString &anchorId, bool anchorFromMe,
+                                  qint64 anchorTimestamp, int count,
+                                  const QString &messageId, bool messageFromMe,
+                                  const QString &messageSender) {
+    QVariantMap cmd{{QStringLiteral("cmd"), QStringLiteral("fetch_history")},
+                    {QStringLiteral("chat"), chat},
+                    {QStringLiteral("anchor_id"), anchorId},
+                    {QStringLiteral("anchor_from_me"), anchorFromMe},
+                    {QStringLiteral("anchor_timestamp"), anchorTimestamp},
+                    {QStringLiteral("count"), count}};
+    if (!messageId.isEmpty()) {
+        cmd.insert(QStringLiteral("message_id"), messageId);
+        cmd.insert(QStringLiteral("message_from_me"), messageFromMe);
+        if (!messageSender.isEmpty())
+            cmd.insert(QStringLiteral("message_sender"), messageSender);
+    }
+    sendCommand(cmd);
+}
+
 void WhatsAppClient::sendCommand(const QVariantMap &cmd) {
 #ifdef OMAJIM_HAS_WHATSAPP
     if (!m_handle)
@@ -277,6 +330,9 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
         emit messageEdited(obj.value(QStringLiteral("chat")).toString(),
                            obj.value(QStringLiteral("id")).toString(),
                            obj.value(QStringLiteral("body")).toString());
+    } else if (ev == QLatin1String("message_revoked")) {
+        emit messageRevoked(obj.value(QStringLiteral("chat")).toString(),
+                            obj.value(QStringLiteral("id")).toString());
     } else if (ev == QLatin1String("reaction")) {
         emit reactionReceived(obj.value(QStringLiteral("chat")).toString(),
                               obj.value(QStringLiteral("message_id")).toString(),
@@ -356,5 +412,31 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
         const int archived = obj.contains(QStringLiteral("archived"))
             ? (obj.value(QStringLiteral("archived")).toBool() ? 1 : 0) : -1;
         emit chatFlagsChanged(obj.value(QStringLiteral("chat")).toString(), muted, archived);
+    } else if (ev == QLatin1String("poll_vote_raw")) {
+        emit pollVoteRawReceived(obj.value(QStringLiteral("chat")).toString(),
+                                 obj.value(QStringLiteral("poll_id")).toString(),
+                                 obj.value(QStringLiteral("voter")).toString(),
+                                 obj.value(QStringLiteral("enc_payload_b64")).toString(),
+                                 obj.value(QStringLiteral("enc_iv_b64")).toString(),
+                                 obj.value(QStringLiteral("stamp")).toInteger(0));
+    } else if (ev == QLatin1String("poll_vote_decrypted")) {
+        QList<int> choices;
+        for (const QJsonValue &v : obj.value(QStringLiteral("choices")).toArray())
+            choices << v.toInt();
+        emit pollVoteDecrypted(obj.value(QStringLiteral("chat")).toString(),
+                               obj.value(QStringLiteral("poll_id")).toString(),
+                               obj.value(QStringLiteral("voter")).toString(),
+                               choices,
+                               obj.value(QStringLiteral("stamp")).toInteger(0));
+    } else if (ev == QLatin1String("poll_voted")) {
+        QList<int> choices;
+        for (const QJsonValue &v : obj.value(QStringLiteral("choices")).toArray())
+            choices << v.toInt();
+        emit pollVoted(obj.value(QStringLiteral("chat")).toString(),
+                       obj.value(QStringLiteral("poll_id")).toString(),
+                       obj.value(QStringLiteral("voter")).toString(),
+                       choices,
+                       obj.value(QStringLiteral("ok")).toBool(),
+                       obj.value(QStringLiteral("error")).toString());
     }
 }

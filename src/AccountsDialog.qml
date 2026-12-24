@@ -9,20 +9,26 @@ AppDialog {
     id: dialog
 
     property string selected: ""
+    property int dragFrom: -1
+    property int dragTarget: -1
     readonly property var chosen: accounts.list.find(account => account.jid === selected) || null
     readonly property int enabledCount: accounts.list.filter(account => account.enabled).length
 
     function stateOf(account) {
-        const prefix = account.protocol === "whatsapp" ? "WhatsApp · " : ""
         if (!account.enabled)
-            return prefix + qsTr("Off")
+            return qsTr("Off")
         if (!account.signedIn)
-            return prefix + (account.protocol === "whatsapp" ? qsTr("Not linked") : qsTr("Needs the password"))
+            return account.protocol === "whatsapp" ? qsTr("Not linked") : qsTr("Needs the password")
         switch (account.connection) {
-        case "online": return prefix + qsTr("Connected")
-        case "connecting": return prefix + qsTr("Connecting…")
+        case "online": return qsTr("Connected")
+        case "connecting": return qsTr("Connecting…")
         }
-        return prefix + qsTr("Disconnected")
+        return qsTr("Disconnected")
+    }
+    function displayJid(account) {
+        if (account.protocol === "whatsapp" && account.jid.endsWith("@s.whatsapp.net"))
+            return "+" + account.jid.slice(0, account.jid.indexOf("@"))
+        return account.jid
     }
 
     title: qsTr("Accounts")
@@ -43,11 +49,13 @@ AppDialog {
         border.color: dialog.ui.border
 
         Flickable {
+            id: listFlick
             anchors.fill: parent
             anchors.margins: 1
             clip: true
             contentHeight: list.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
+            interactive: dialog.dragFrom < 0
 
             ColumnLayout {
                 id: list
@@ -55,25 +63,93 @@ AppDialog {
                 spacing: 0
                 Repeater {
                     model: accounts.list
-                    ItemDelegate {
+                    Item {
                         id: row
                         required property var modelData
+                        required property int index
                         readonly property bool picked: modelData.jid === dialog.selected
+                        readonly property bool dragging: dialog.dragFrom === index
                         Layout.fillWidth: true
                         implicitHeight: 52
-                        leftPadding: 12
-                        rightPadding: 12
-                        focusPolicy: Qt.NoFocus
-                        onClicked: dialog.selected = modelData.jid
-                        onDoubleClicked: {
-                            if (modelData.protocol !== "whatsapp")
-                                settingsDialog.openFor(modelData)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: row.dragging ? Qt.alpha(dialog.ui.accent, 0.22)
+                                 : row.picked ? dialog.ui.selection
+                                 : rowMouse.containsMouse && dialog.dragFrom < 0 ? dialog.ui.hover : "transparent"
+                            opacity: row.dragging ? 0.78 : 1.0
                         }
-                        background: Rectangle {
-                            color: row.picked ? dialog.ui.selection : row.hovered ? dialog.ui.hover : "transparent"
+
+                        // Drop target insertion indicator line while reordering.
+                        Rectangle {
+                            visible: dialog.dragFrom >= 0 && dialog.dragTarget === row.index && dialog.dragTarget !== dialog.dragFrom
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            y: dialog.dragTarget < dialog.dragFrom ? 0 : parent.height - height
+                            height: 2
+                            color: dialog.ui.accent
+                            z: 3
                         }
-                        contentItem: RowLayout {
+
+                        MouseArea {
+                            id: rowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            preventStealing: dialog.dragFrom >= 0
+                            cursorShape: accounts.list.length > 1
+                                         ? (dialog.dragFrom >= 0 ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+                                         : Qt.ArrowCursor
+                            property real pressY: 0
+                            onPressed: mouse => {
+                                dialog.selected = row.modelData.jid
+                                pressY = mouse.y
+                                dialog.dragFrom = -1
+                                dialog.dragTarget = -1
+                            }
+                            onPositionChanged: mouse => {
+                                if (!pressed || accounts.list.length <= 1)
+                                    return
+                                if (dialog.dragFrom < 0 && Math.abs(mouse.y - pressY) >= 6) {
+                                    dialog.dragFrom = row.index
+                                    dialog.dragTarget = row.index
+                                }
+                                if (dialog.dragFrom >= 0) {
+                                    const pt = mapToItem(list, 0, mouse.y)
+                                    const idx = Math.floor(pt.y / 52)
+                                    dialog.dragTarget = Math.max(0, Math.min(accounts.list.length - 1, idx))
+                                }
+                            }
+                            onReleased: {
+                                if (dialog.dragFrom >= 0 && dialog.dragTarget >= 0 && dialog.dragFrom !== dialog.dragTarget)
+                                    accounts.moveAccount(dialog.dragFrom, dialog.dragTarget)
+                                dialog.dragFrom = -1
+                                dialog.dragTarget = -1
+                            }
+                            onCanceled: {
+                                dialog.dragFrom = -1
+                                dialog.dragTarget = -1
+                            }
+                            onDoubleClicked: {
+                                if (row.modelData.protocol !== "whatsapp")
+                                    settingsDialog.openFor(row.modelData)
+                            }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 12
                             spacing: 10
+
+                            AppIcon {
+                                visible: accounts.list.length > 1
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: 16
+                                implicitHeight: 16
+                                name: "grip"
+                                color: row.picked ? Qt.alpha(dialog.ui.selectionText, 0.65) : dialog.ui.muted
+                            }
+
                             // On or off; the last one on stays on.
                             AppCheckBox {
                                 Layout.alignment: Qt.AlignVCenter
@@ -85,13 +161,31 @@ AppDialog {
                                 ToolTip.delay: 500
                                 ToolTip.text: row.modelData.enabled ? qsTr("Turn this account off") : qsTr("Turn this account on")
                             }
+                            // Protocol badge matching omapass's vault list tag style.
+                            Rectangle {
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: dlgProtoLabel.implicitWidth + 14
+                                implicitHeight: 20
+                                radius: Math.min(3, theme.radius)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: row.picked
+                                              ? Qt.alpha(dialog.ui.selectionText, 0.4) : dialog.ui.border
+                                Label {
+                                    id: dlgProtoLabel
+                                    anchors.centerIn: parent
+                                    text: row.modelData.protocol === "whatsapp" ? "WhatsApp" : "XMPP"
+                                    color: row.picked ? dialog.ui.selectionText : dialog.ui.muted
+                                    font.pixelSize: 11
+                                }
+                            }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignVCenter
                                 spacing: 2
                                 Label {
                                     Layout.fillWidth: true
-                                    text: row.modelData.jid
+                                    text: dialog.displayJid(row.modelData)
                                     elide: Text.ElideRight
                                     color: row.picked ? dialog.ui.selectionText : dialog.ui.foreground
                                     font.pixelSize: 14
@@ -103,6 +197,13 @@ AppDialog {
                                     color: row.picked ? dialog.ui.selectionText : dialog.ui.muted
                                     font.pixelSize: 12
                                 }
+                            }
+                            Label {
+                                visible: row.index < 9
+                                Layout.alignment: Qt.AlignVCenter
+                                text: "Ctrl+" + (row.index + 1)
+                                color: row.picked ? Qt.alpha(dialog.ui.selectionText, 0.75) : dialog.ui.muted
+                                font.pixelSize: 12
                             }
                         }
                     }

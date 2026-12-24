@@ -420,94 +420,113 @@ Rectangle {
             columnSpacing: 10
             rowSpacing: 10
 
-            AppTextField {
-                id: search
-                objectName: "searchField"
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
-                implicitHeight: 36
-                leftPadding: 34
-                rightPadding: displayText !== "" ? 34 : 12
-                placeholderText: qsTr("Search contacts")
-                inputMethodHints: Qt.platform.os === "android" ? Qt.ImhNoPredictiveText : Qt.ImhNone
-                function scheduleFilter() {
-                    const value = text + preeditText
-                    if (Qt.platform.os !== "android" || value.trim() === "") {
-                        filterDelay.stop()
-                        backend.contacts.filter = value
-                    } else {
-                        filterDelay.restart()
+                spacing: 6
+
+                AppTextField {
+                    id: search
+                    objectName: "searchField"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    implicitHeight: 36
+                    leftPadding: 34
+                    rightPadding: displayText !== "" ? 34 : 12
+                    placeholderText: qsTr("Search contacts")
+                    inputMethodHints: Qt.platform.os === "android" ? Qt.ImhNoPredictiveText : Qt.ImhNone
+                    function scheduleFilter() {
+                        const value = text + preeditText
+                        if (Qt.platform.os !== "android" || value.trim() === "") {
+                            filterDelay.stop()
+                            backend.contacts.filter = value
+                        } else {
+                            filterDelay.restart()
+                        }
                     }
-                }
-                Timer {
-                    id: filterDelay
-                    interval: 30
-                    onTriggered: backend.contacts.filter = search.text + search.preeditText
-                }
-                onTextChanged: scheduleFilter()
-                onPreeditTextChanged: scheduleFilter()
-                Keys.onDownPressed: {
-                    list.forceActiveFocus()
-                    list.currentIndex = 0
-                }
-                // Esc clears the search; empty, it leaves the field for the list.
-                Keys.onEscapePressed: {
-                    if (text !== "")
+                    Timer {
+                        id: filterDelay
+                        interval: 30
+                        onTriggered: backend.contacts.filter = search.text + search.preeditText
+                    }
+                    onTextChanged: scheduleFilter()
+                    onPreeditTextChanged: scheduleFilter()
+                    Keys.onDownPressed: {
+                        list.forceActiveFocus()
+                        list.currentIndex = 0
+                    }
+                    // Esc clears the search; empty, it leaves the field for the list.
+                    Keys.onEscapePressed: {
+                        if (text !== "")
+                            text = ""
+                        else
+                            pane.focusList()
+                    }
+                    function looksLikePhone(raw) {
+                        if (backend.protocol !== "whatsapp")
+                            return false
+                        const s = raw.trim()
+                        if (!/^[+\d\s\-()]+$/.test(s))
+                            return false
+                        return s.replace(/\D/g, "").length >= 8
+                    }
+                    // Enter opens the first match on desktop; on mobile it just dismisses
+                    // the keyboard so the user can pick from the filtered list.
+                    onAccepted: {
+                        if (Qt.platform.os === "android") {
+                            Qt.inputMethod.hide()
+                            search.focus = false
+                            return
+                        }
+                        if (backend.contacts.count > 0)
+                            backend.openChat(backend.contacts.jidAt(0))
+                        else if (looksLikePhone(text))
+                            backend.openWhatsAppPhone(text)
+                        else if (/^[^@\s]+@[^@\s]+$/.test(text.trim()))
+                            backend.openChat(text.trim())
+                        else
+                            return
                         text = ""
-                    else
-                        pane.focusList()
-                }
-                function looksLikePhone(raw) {
-                    if (backend.protocol !== "whatsapp")
-                        return false
-                    const s = raw.trim()
-                    if (!/^[+\d\s\-()]+$/.test(s))
-                        return false
-                    return s.replace(/\D/g, "").length >= 8
-                }
-                // Enter opens the first match on desktop; on mobile it just dismisses
-                // the keyboard so the user can pick from the filtered list.
-                onAccepted: {
-                    if (Qt.platform.os === "android") {
-                        Qt.inputMethod.hide()
-                        search.focus = false
-                        return
                     }
-                    if (backend.contacts.count > 0)
-                        backend.openChat(backend.contacts.jidAt(0))
-                    else if (looksLikePhone(text))
-                        backend.openWhatsAppPhone(text)
-                    else if (/^[^@\s]+@[^@\s]+$/.test(text.trim()))
-                        backend.openChat(text.trim())
-                    else
-                        return
-                    text = ""
+
+                    AppIcon {
+                        x: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 16
+                        height: 16
+                        name: "search"
+                        color: pane.ui.muted
+                    }
+                    // The search cleared at a click, as in ZapFast.
+                    IconButton {
+                        visible: search.text !== "" || search.preeditText !== ""
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        focusPolicy: Qt.NoFocus
+                        iconName: "close"
+                        description: qsTr("Clear the search (Esc)")
+                        onClicked: {
+                            search.text = ""
+                            backend.contacts.filter = ""
+                            search.forceActiveFocus()
+                        }
+                    }
                 }
 
-                AppIcon {
-                    x: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 16
-                    height: 16
-                    name: "search"
-                    color: pane.ui.muted
-                }
-                // The search cleared at a click, as in ZapFast.
                 IconButton {
-                    visible: search.text !== "" || search.preeditText !== ""
-                    anchors.right: parent.right
-                    anchors.rightMargin: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    implicitWidth: 28
-                    implicitHeight: 28
+                    visible: !win.compact
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 36
+                    implicitHeight: 36
                     focusPolicy: Qt.NoFocus
-                    iconName: "close"
-                    description: qsTr("Clear the search (Esc)")
-                    onClicked: {
-                        search.text = ""
-                        backend.contacts.filter = ""
-                        search.forceActiveFocus()
-                    }
+                    framed: true
+                    frameColor: pane.ui.background
+                    iconName: "sidebar"
+                    description: qsTr("Hide the sidebar (Ctrl+B)")
+                    onClicked: pane.setCollapsed(true)
                 }
             }
 
@@ -885,6 +904,8 @@ Rectangle {
 
         IconButton {
             Layout.alignment: Qt.AlignHCenter
+            framed: true
+            frameColor: pane.ui.background
             iconName: "sidebar"
             description: qsTr("Show the sidebar (Ctrl+B)")
             onClicked: pane.setCollapsed(false)

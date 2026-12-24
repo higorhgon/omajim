@@ -42,6 +42,8 @@ public:
     Q_INVOKABLE void select(const QString &jid);
     // Ctrl+1, Ctrl+2…: the account in that place.
     Q_INVOKABLE void selectIndex(int index);
+    // Reorders accounts in the list and persists the new order.
+    Q_INVOKABLE void moveAccount(int from, int to);
     Q_INVOKABLE void setEnabled(const QString &jid, bool enabled);
     Q_INVOKABLE void signOut(const QString &jid);
     // An account's settings: its server, and whether the keyring keeps its

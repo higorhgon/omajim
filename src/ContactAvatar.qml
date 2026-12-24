@@ -34,7 +34,7 @@ Item {
 
         Label {
             anchors.centerIn: parent
-            text: avatar.isRoom ? "#" : avatar.name.trim().charAt(0).toLocaleUpperCase()
+            text: avatar.isRoom ? "#" : avatar.name.replace(/^~+/, "").trim().charAt(0).toLocaleUpperCase()
             color: "white"
             font.pixelSize: Math.round(avatar.height * 0.42)
             font.weight: Font.DemiBold

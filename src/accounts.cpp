@@ -131,6 +131,19 @@ void Accounts::selectIndex(int index) {
         select(m_backends.at(index)->jid());
 }
 
+void Accounts::moveAccount(int from, int to) {
+    if (from == to || from < 0 || to < 0 || from >= m_backends.size() || to >= m_backends.size())
+        return;
+    m_backends.move(from, to);
+    QStringList jids;
+    jids.reserve(m_backends.size());
+    for (Backend *backend : std::as_const(m_backends))
+        jids << backend->jid();
+    m_settings.setValue("accounts/list", jids);
+    m_settings.sync();
+    emit listChanged();
+}
+
 void Accounts::setEnabled(const QString &jid, bool enabled) {
     Backend *backend = find(jid);
     if (!backend)

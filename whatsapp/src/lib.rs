@@ -95,6 +95,8 @@ enum Command {
         caption: Option<String>,
         #[serde(default)]
         is_image: bool,
+        #[serde(default)]
+        is_sticker: bool,
     },
     DownloadMedia {
         message_id: String,
@@ -160,6 +162,38 @@ enum Command {
         chat: String,
         path: String,
     },
+    VotePoll {
+        chat: String,
+        poll_id: String,
+        creator: String,
+        secret_b64: String,
+        options: Vec<String>,
+        selected_indices: Vec<usize>,
+    },
+    DecryptPollVote {
+        chat: String,
+        poll_id: String,
+        creator: String,
+        voter: String,
+        secret_b64: String,
+        options: Vec<String>,
+        enc_payload_b64: String,
+        enc_iv_b64: String,
+        stamp: i64,
+    },
+    FetchHistory {
+        chat: String,
+        anchor_id: String,
+        anchor_from_me: bool,
+        anchor_timestamp: i64,
+        count: i32,
+        #[serde(default)]
+        message_id: Option<String>,
+        #[serde(default)]
+        message_from_me: bool,
+        #[serde(default)]
+        message_sender: Option<String>,
+    },
 }
 
 enum WorkerInput {
@@ -219,6 +253,20 @@ enum InternalEvent {
         seconds: u32,
         waveform: Vec<u8>,
     },
+    PollVoted {
+        chat: String,
+        poll_id: String,
+        choices: Vec<usize>,
+        ok: bool,
+        error: Option<String>,
+    },
+    PollVoteDecrypted {
+        chat: String,
+        poll_id: String,
+        voter: String,
+        choices: Vec<usize>,
+        stamp: i64,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -269,6 +317,8 @@ enum OutEvent {
         reply_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         media: Option<MediaInfo>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        card_json: Option<String>,
         history: bool,
     },
     MessageSent {
@@ -286,6 +336,10 @@ enum OutEvent {
         chat: String,
         id: String,
         body: String,
+    },
+    MessageRevoked {
+        chat: String,
+        id: String,
     },
     Reaction {
         chat: String,
@@ -368,6 +422,30 @@ enum OutEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         archived: Option<bool>,
     },
+    PollVoteRaw {
+        chat: String,
+        poll_id: String,
+        voter: String,
+        enc_payload_b64: String,
+        enc_iv_b64: String,
+        stamp: i64,
+    },
+    PollVoteDecrypted {
+        chat: String,
+        poll_id: String,
+        voter: String,
+        choices: Vec<usize>,
+        stamp: i64,
+    },
+    PollVoted {
+        chat: String,
+        poll_id: String,
+        voter: String,
+        choices: Vec<usize>,
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -404,6 +482,8 @@ struct BatchMessage {
     reply_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     media: Option<MediaInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card_json: Option<String>,
     history: bool,
 }
 
@@ -433,6 +513,10 @@ struct DownloadDescriptor {
     seconds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waveform: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    animated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<Box<DownloadDescriptor>>,
 }
 
 struct StoredDownloadable {
@@ -944,6 +1028,7 @@ impl Worker {
                 path,
                 caption,
                 is_image,
+                is_sticker,
             } => {
                 let Some(client) = self.client.clone() else {
                     self.sink.emit(&OutEvent::MessageFailed {
@@ -974,7 +1059,24 @@ impl Worker {
                             .first_or_octet_stream()
                             .to_string();
 
-                        let mut msg = if is_image || mime.starts_with("image/") {
+                        let mut msg = if is_sticker {
+                            let animated = is_animated_webp(&bytes);
+                            let upload = client
+                                .upload(bytes, MediaType::Sticker, UploadOptions::default())
+                                .await?;
+                            let mut sticker = wa::message::StickerMessage::default();
+                            sticker.url = Some(upload.url);
+                            sticker.direct_path = Some(upload.direct_path);
+                            sticker.media_key = Some(upload.media_key.to_vec());
+                            sticker.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+                            sticker.file_sha256 = Some(upload.file_sha256.to_vec());
+                            sticker.file_length = Some(upload.file_length);
+                            sticker.mimetype = Some("image/webp".to_owned());
+                            sticker.is_animated = Some(animated);
+                            let mut proto = wa::Message::default();
+                            proto.sticker_message = Some(sticker).into();
+                            proto
+                        } else if is_image || mime.starts_with("image/") {
                             let upload = client
                                 .upload(bytes, MediaType::Image, UploadOptions::default())
                                 .await?;
@@ -1430,6 +1532,248 @@ impl Worker {
                     }
                 });
             }
+            Command::VotePoll {
+                chat,
+                poll_id,
+                creator,
+                secret_b64,
+                options,
+                selected_indices,
+            } => {
+                let Some(client) = self.client.clone() else {
+                    self.sink.emit(&OutEvent::PollVoted {
+                        chat,
+                        poll_id,
+                        voter: self.me_pn.clone().or_else(|| self.me_lid.clone()).unwrap_or_default(),
+                        choices: selected_indices,
+                        ok: false,
+                        error: Some("Not connected to WhatsApp".to_owned()),
+                    });
+                    return;
+                };
+                let canonical_chat = self.canonical_str(&chat);
+                let target_str = self
+                    .chat_to_target
+                    .get(&canonical_chat)
+                    .cloned()
+                    .unwrap_or_else(|| canonical_chat.clone());
+                let Ok(chat_jid) = Jid::from_str(&target_str) else {
+                    self.sink.emit(&OutEvent::PollVoted {
+                        chat,
+                        poll_id,
+                        voter: self.me_pn.clone().or_else(|| self.me_lid.clone()).unwrap_or_default(),
+                        choices: selected_indices,
+                        ok: false,
+                        error: Some("Invalid chat JID".to_owned()),
+                    });
+                    return;
+                };
+                let Ok(creator_jid) = Jid::from_str(&creator) else {
+                    self.sink.emit(&OutEvent::PollVoted {
+                        chat,
+                        poll_id,
+                        voter: self.me_pn.clone().or_else(|| self.me_lid.clone()).unwrap_or_default(),
+                        choices: selected_indices,
+                        ok: false,
+                        error: Some("Invalid poll creator".to_owned()),
+                    });
+                    return;
+                };
+                let Ok(secret) = base64::engine::general_purpose::STANDARD.decode(&secret_b64) else {
+                    self.sink.emit(&OutEvent::PollVoted {
+                        chat,
+                        poll_id,
+                        voter: self.me_pn.clone().or_else(|| self.me_lid.clone()).unwrap_or_default(),
+                        choices: selected_indices,
+                        ok: false,
+                        error: Some("Missing poll encryption key".to_owned()),
+                    });
+                    return;
+                };
+                let names: Vec<String> = selected_indices
+                    .iter()
+                    .filter_map(|&idx| options.get(idx).cloned())
+                    .collect();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let res = client
+                        .polls()
+                        .vote_raw(chat_jid, &poll_id, &creator_jid, &secret, &names)
+                        .await;
+                    if let Err(ref err) = res {
+                        eprintln!(
+                            "[omajim-wa] vote_poll failed chat={chat} poll={poll_id} creator={creator_jid}: {err}"
+                        );
+                    }
+                    let _ = tx.send(WorkerInput::Internal(InternalEvent::PollVoted {
+                        chat,
+                        poll_id,
+                        choices: selected_indices,
+                        ok: res.is_ok(),
+                        error: res.err().map(|e| e.to_string()),
+                    }));
+                });
+            }
+            Command::DecryptPollVote {
+                chat,
+                poll_id,
+                creator,
+                voter,
+                secret_b64,
+                options,
+                enc_payload_b64,
+                enc_iv_b64,
+                stamp,
+            } => {
+                let (Some(client), Ok(creator_jid), Ok(voter_jid)) = (
+                    self.client.clone(),
+                    Jid::from_str(&creator),
+                    Jid::from_str(&voter),
+                ) else {
+                    return;
+                };
+                let (Ok(secret), Ok(enc_payload), Ok(enc_iv)) = (
+                    base64::engine::general_purpose::STANDARD.decode(&secret_b64),
+                    base64::engine::general_purpose::STANDARD.decode(&enc_payload_b64),
+                    base64::engine::general_purpose::STANDARD.decode(&enc_iv_b64),
+                ) else {
+                    return;
+                };
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let ciphertext = whatsapp_rust::features::PollVoteCiphertext {
+                        enc_payload: &enc_payload,
+                        enc_iv: &enc_iv,
+                    };
+                    if let Ok(hashes) = client
+                        .polls()
+                        .decrypt_vote_raw(ciphertext, &secret, &poll_id, &creator_jid, &voter_jid)
+                        .await
+                        && let Some(choices) = poll_choices_from_hashes(&options, &hashes)
+                    {
+                        let _ = tx.send(WorkerInput::Internal(InternalEvent::PollVoteDecrypted {
+                            chat,
+                            poll_id,
+                            voter,
+                            choices,
+                            stamp,
+                        }));
+                    }
+                });
+            }
+            Command::FetchHistory {
+                chat,
+                anchor_id,
+                anchor_from_me,
+                anchor_timestamp,
+                count,
+                message_id,
+                message_from_me,
+                message_sender,
+            } => {
+                let Some(client) = self.client.clone() else {
+                    return;
+                };
+                let canonical_chat = self.canonical_str(&chat);
+                let target_str = self
+                    .chat_to_target
+                    .get(&canonical_chat)
+                    .cloned()
+                    .unwrap_or_else(|| canonical_chat.clone());
+                let Ok(jid) = Jid::from_str(&target_str) else {
+                    return;
+                };
+                let lid_jid = if jid.is_pn() {
+                    self.pn_to_lid
+                        .get(jid.user_base())
+                        .and_then(|l| Jid::from_str(&format!("{l}@lid")).ok())
+                } else {
+                    None
+                };
+                let me_jid = self
+                    .me_pn
+                    .as_deref()
+                    .or(self.me_lid.as_deref())
+                    .and_then(|s| Jid::from_str(s).ok());
+                let count = count.clamp(1, 50);
+                tokio::spawn(async move {
+                    // 1. Ask the primary phone to resend the exact message via PDO
+                    // PLACEHOLDER_MESSAGE_RESEND (automatically resolves PN -> LID
+                    // and returns the full protobuf including poll message_secret).
+                    if let Some(ref mid) = message_id
+                        && !mid.is_empty()
+                    {
+                        let sender_jid = if message_from_me {
+                            me_jid.clone()
+                        } else if jid.is_group() {
+                            message_sender
+                                .as_deref()
+                                .and_then(|s| Jid::from_str(s).ok())
+                        } else {
+                            Some(jid.clone())
+                        };
+                        if let Some(sender) = sender_jid {
+                            let mut info = MessageInfo::default();
+                            info.id = mid.as_str().into();
+                            info.source.chat = jid.clone();
+                            info.source.sender = sender;
+                            info.source.is_from_me = message_from_me;
+                            info.source.is_group = jid.is_group();
+                            match client
+                                .retry_pdo_placeholder_resend_request(&Arc::new(info))
+                                .await
+                            {
+                                Ok(req) => {
+                                    eprintln!(
+                                        "[omajim-wa] placeholder_resend chat={jid} mid={mid} req={req:?}"
+                                    );
+                                }
+                                Err(err) => {
+                                    eprintln!(
+                                        "[omajim-wa] placeholder_resend failed chat={jid} mid={mid}: {err}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Request on-demand history from the phone using the chat's
+                    // LID if migrated (else PN/group JID) to also recover poll votes.
+                    let history_jid = if let Some(lid) = lid_jid {
+                        lid
+                    } else if jid.is_pn() {
+                        client
+                            .get_lid_pn_entry(&jid)
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|e| Jid::from_str(&format!("{}@lid", e.lid)).ok())
+                            .unwrap_or_else(|| jid.clone())
+                    } else {
+                        jid.clone()
+                    };
+                    eprintln!(
+                        "[omajim-wa] fetch_message_history chat={chat} target={history_jid} anchor={anchor_id} from_me={anchor_from_me} ts={anchor_timestamp} count={count}"
+                    );
+                    match client
+                        .fetch_message_history(
+                            &history_jid,
+                            &anchor_id,
+                            anchor_from_me,
+                            anchor_timestamp,
+                            count,
+                        )
+                        .await
+                    {
+                        Ok(req_id) => {
+                            eprintln!("[omajim-wa] fetch_message_history sent req_id={req_id}");
+                        }
+                        Err(err) => {
+                            eprintln!("[omajim-wa] fetch_message_history failed chat={chat}: {err}");
+                        }
+                    }
+                });
+            }
             Command::StartChat { phone } => {
                 let Some(client) = self.client.clone() else {
                     self.sink.emit(&OutEvent::ChatStarted {
@@ -1589,6 +1933,42 @@ impl Worker {
                     chat,
                     seconds,
                     waveform,
+                });
+            }
+            InternalEvent::PollVoted {
+                chat,
+                poll_id,
+                choices,
+                ok,
+                error,
+            } => {
+                self.sink.emit(&OutEvent::PollVoted {
+                    chat,
+                    poll_id,
+                    voter: self
+                        .me_pn
+                        .clone()
+                        .or_else(|| self.me_lid.clone())
+                        .unwrap_or_default(),
+                    choices,
+                    ok,
+                    error,
+                });
+            }
+            InternalEvent::PollVoteDecrypted {
+                chat,
+                poll_id,
+                voter,
+                choices,
+                stamp,
+            } => {
+                let canonical_voter = self.canonical_str(&voter);
+                self.sink.emit(&OutEvent::PollVoteDecrypted {
+                    chat,
+                    poll_id,
+                    voter: canonical_voter,
+                    choices,
+                    stamp,
                 });
             }
         }
@@ -1915,10 +2295,12 @@ impl Worker {
                     .get(&chat)
                     .is_some_and(|&until| stamp <= until));
 
+        let raw_sender = info.source.sender.to_non_ad().to_string();
         self.emit_parsed_message(
             &info.id,
             &chat,
             &sender,
+            &raw_sender,
             &info.push_name,
             outgoing,
             stamp,
@@ -2053,9 +2435,19 @@ impl Worker {
                     .as_deref()
                     .or(web.participant.as_deref())
                     .unwrap_or(if outgoing {
-                        self.me_pn.as_deref().unwrap_or("")
+                        if raw_id.ends_with("@lid") {
+                            self.me_lid
+                                .as_deref()
+                                .or(self.me_pn.as_deref())
+                                .unwrap_or("")
+                        } else {
+                            self.me_pn
+                                .as_deref()
+                                .or(self.me_lid.as_deref())
+                                .unwrap_or("")
+                        }
                     } else {
-                        chat.as_str()
+                        raw_id
                     });
                 let sender = self.canonical_str(sender_raw);
                 let web_push = web.push_name.as_deref().filter(|s| is_usable_name(s)).unwrap_or("");
@@ -2067,18 +2459,85 @@ impl Worker {
                 } else {
                     self.push_names.get(&sender).map(String::as_str).unwrap_or("")
                 };
+                if web.message_stub_type == Some(wa::web_message_info::StubType::REVOKE) {
+                    self.sink.emit(&OutEvent::MessageRevoked {
+                        chat: chat.clone(),
+                        id: id.to_owned(),
+                    });
+                    if stamp > last_msg_ts {
+                        last_msg_ts = stamp;
+                    }
+                    conv_messages.push(BatchMessage {
+                        id: id.to_owned(),
+                        chat: chat.clone(),
+                        sender,
+                        sender_name: sender_name.to_owned(),
+                        outgoing,
+                        body: "Esta mensagem foi apagada".to_owned(),
+                        stamp,
+                        is_group,
+                        reply_id: None,
+                        media: None,
+                        card_json: Some("{\"type\":\"revoked\"}".to_owned()),
+                        history: true,
+                    });
+                    continue;
+                }
                 if let Some(raw_msg) = web.message.as_option() {
-                    let message = raw_msg.get_base_message();
-                    if message.reaction_message.is_set() || message.protocol_message.is_set() {
+                    let message = unwrap_message(raw_msg);
+                    if message.reaction_message.is_set()
+                        || message.protocol_message.is_set()
+                        || message.poll_update_message.is_set()
+                    {
                         self.emit_parsed_message(
-                            id, &chat, &sender, sender_name, outgoing, stamp, is_group, raw_msg, true,
+                            id, &chat, &sender, sender_raw, sender_name, outgoing, stamp, is_group, raw_msg, true,
                         );
                         continue;
                     }
                     let reply_id = extract_reply_id(message);
-                    let media = extract_media(message);
-                    let body = extract_text(message);
-                    if body.is_empty() && media.is_none() {
+                    let view_once_kind = detect_view_once_media(raw_msg, message);
+                    let media = if view_once_kind.is_some() {
+                        None
+                    } else {
+                        extract_media(message)
+                    };
+                    let creator_jid = Jid::from_str(sender_raw)
+                        .map(|j| j.to_non_ad().to_string())
+                        .unwrap_or_else(|_| {
+                            if outgoing {
+                                self.me_pn
+                                    .as_deref()
+                                    .or(self.me_lid.as_deref())
+                                    .unwrap_or(sender.as_str())
+                                    .to_owned()
+                            } else if is_group {
+                                sender.clone()
+                            } else {
+                                chat.clone()
+                            }
+                        });
+                    let card_json = if let Some(vo) = view_once_kind {
+                        Some(serde_json::json!({"type": "view_once", "media": vo}).to_string())
+                    } else {
+                        extract_card(
+                            raw_msg,
+                            message,
+                            &creator_jid,
+                            stamp,
+                            web.message_secret.as_deref(),
+                            &web.poll_updates,
+                            |s| self.canonical_str(s),
+                            self.me_pn.as_deref().or(self.me_lid.as_deref()).unwrap_or(""),
+                            &chat,
+                            is_group,
+                        )
+                    };
+                    let body = if let Some(vo) = view_once_kind {
+                        view_once_text(vo).to_owned()
+                    } else {
+                        extract_text(message)
+                    };
+                    if body.is_empty() && media.is_none() && card_json.is_none() {
                         continue;
                     }
                     if stamp > last_msg_ts {
@@ -2095,6 +2554,7 @@ impl Worker {
                         is_group,
                         reply_id,
                         media,
+                        card_json,
                         history: true,
                     });
                 }
@@ -2144,6 +2604,13 @@ impl Worker {
         }
 
         if !batch_contacts.is_empty() || !batch_chats.is_empty() || !batch_messages.is_empty() {
+            eprintln!(
+                "[omajim-wa] history_sync sync_type={:?} convs={} chats={} msgs={}",
+                sync.sync_type,
+                conversations.len(),
+                batch_chats.len(),
+                batch_messages.len()
+            );
             self.sink.emit(&OutEvent::HistoryBatch {
                 contacts: batch_contacts,
                 chats: batch_chats,
@@ -2158,6 +2625,7 @@ impl Worker {
         id: &str,
         chat: &str,
         sender: &str,
+        raw_sender: &str,
         sender_name: &str,
         outgoing: bool,
         stamp: i64,
@@ -2165,7 +2633,7 @@ impl Worker {
         raw_message: &wa::Message,
         history: bool,
     ) {
-        let message = raw_message.get_base_message();
+        let message = unwrap_message(raw_message);
 
         // Reaction message
         if let Some(rx) = message.reaction_message.as_option() {
@@ -2183,8 +2651,19 @@ impl Worker {
             return;
         }
 
-        // Edited message (protocol message)
+        // Protocol message (revoke / delete for everyone, or edited message)
         if let Some(proto) = message.protocol_message.as_option() {
+            if proto.r#type == Some(wa::message::protocol_message::Type::REVOKE) {
+                if let Some(key) = proto.key.as_option()
+                    && let Some(target_id) = key.id.as_deref().filter(|s| !s.is_empty())
+                {
+                    self.sink.emit(&OutEvent::MessageRevoked {
+                        chat: chat.to_owned(),
+                        id: target_id.to_owned(),
+                    });
+                }
+                return;
+            }
             if let Some(edited) = proto.edited_message.as_option()
                 && let Some(key) = proto.key.as_option()
                 && let Some(target_id) = key.id.as_deref()
@@ -2202,11 +2681,100 @@ impl Worker {
             return;
         }
 
-        let reply_id = extract_reply_id(message);
-        let media = extract_media(message);
-        let body = extract_text(message);
+        // Poll vote update (encrypted)
+        if let Some(pu) = message.poll_update_message.as_option() {
+            if let Some(key) = pu.poll_creation_message_key.as_option()
+                && let Some(poll_id) = key.id.as_deref().filter(|s| !s.is_empty())
+                && let Some(vote) = pu.vote.as_option()
+                && let (Some(enc_payload), Some(enc_iv)) = (
+                    b64(vote.enc_payload.as_deref().filter(|b| !b.is_empty())),
+                    b64(vote.enc_iv.as_deref().filter(|b| !b.is_empty())),
+                )
+            {
+                let voter = if outgoing {
+                    self.me_pn
+                        .as_deref()
+                        .or(self.me_lid.as_deref())
+                        .unwrap_or(sender)
+                        .to_owned()
+                } else {
+                    sender.to_owned()
+                };
+                self.sink.emit(&OutEvent::PollVoteRaw {
+                    chat: chat.to_owned(),
+                    poll_id: poll_id.to_owned(),
+                    voter,
+                    enc_payload_b64: enc_payload,
+                    enc_iv_b64: enc_iv,
+                    stamp: pu
+                        .sender_timestamp_ms
+                        .map(|ms| normalize_unix_ts(ms.max(0) as u64))
+                        .unwrap_or(stamp),
+                });
+            }
+            return;
+        }
 
-        if body.is_empty() && media.is_none() {
+        let reply_id = extract_reply_id(message);
+        let view_once_kind = detect_view_once_media(raw_message, message);
+        let media = if view_once_kind.is_some() {
+            None
+        } else {
+            extract_media(message)
+        };
+        let creator_jid = if !raw_sender.is_empty() {
+            raw_sender
+        } else if outgoing {
+            self.me_pn
+                .as_deref()
+                .or(self.me_lid.as_deref())
+                .unwrap_or(sender)
+        } else if is_group {
+            sender
+        } else {
+            chat
+        };
+        let card_json = if let Some(vo) = view_once_kind {
+            Some(serde_json::json!({"type": "view_once", "media": vo}).to_string())
+        } else {
+            extract_card(
+                raw_message,
+                message,
+                creator_jid,
+                stamp,
+                None,
+                &[],
+                |s| self.canonical_str(s),
+                self.me_pn.as_deref().or(self.me_lid.as_deref()).unwrap_or(""),
+                chat,
+                is_group,
+            )
+        };
+        let body = if let Some(vo) = view_once_kind {
+            view_once_text(vo).to_owned()
+        } else {
+            extract_text(message)
+        };
+
+        if body.is_empty() && media.is_none() && card_json.is_none() {
+            if !history
+                && !message.sender_key_distribution_message.is_set()
+                && !message
+                    .fast_ratchet_key_sender_key_distribution_message
+                    .is_set()
+                && !message.sticker_sync_rmr_message.is_set()
+                && !message.message_history_bundle.is_set()
+                && !message.message_history_notice.is_set()
+            {
+                eprintln!(
+                    "[omajim-wa] skipped empty live message id={id} audio_sticker={} lottie={} sticker={} video={} audio={}",
+                    raw_message.audio_sticker_message.is_set(),
+                    raw_message.lottie_sticker_message.is_set(),
+                    message.sticker_message.is_set(),
+                    message.video_message.is_set(),
+                    message.audio_message.is_set(),
+                );
+            }
             return;
         }
 
@@ -2221,6 +2789,7 @@ impl Worker {
             is_group,
             reply_id,
             media,
+            card_json,
             history,
         });
     }
@@ -2439,6 +3008,42 @@ fn extract_text(msg: &wa::Message) -> String {
     String::new()
 }
 
+fn detect_view_once_media(raw: &wa::Message, base: &wa::Message) -> Option<&'static str> {
+    if !raw.is_view_once() {
+        return None;
+    }
+    if base.image_message.is_set() {
+        return Some("photo");
+    }
+    if base.video_message.is_set() || base.ptv_message.is_set() {
+        return Some("video");
+    }
+    if let Some(aud) = base.audio_message.as_option() {
+        return Some(if aud.ptt.unwrap_or(false) { "voice" } else { "audio" });
+    }
+    // Interactive/buttons/list messages reuse the view_once wrapper on WhatsApp;
+    // do not turn those into a view-once placeholder.
+    if base.interactive_message.is_set()
+        || base.buttons_message.is_set()
+        || base.list_message.is_set()
+        || base.conversation.is_some()
+        || base.extended_text_message.is_set()
+    {
+        return None;
+    }
+    Some("media")
+}
+
+fn view_once_text(kind: &str) -> &'static str {
+    match kind {
+        "photo" => "Foto de visualização única. Por privacidade, só pode ser aberta no celular.",
+        "video" => "Vídeo de visualização única. Por privacidade, só pode ser aberto no celular.",
+        "voice" => "Mensagem de voz de visualização única. Por privacidade, só pode ser aberta no celular.",
+        "audio" => "Áudio de visualização única. Por privacidade, só pode ser aberto no celular.",
+        _ => "Mensagem de visualização única. Por privacidade, só pode ser aberta no celular.",
+    }
+}
+
 fn extract_reply_id(msg: &wa::Message) -> Option<String> {
     let ctx = msg
         .extended_text_message
@@ -2447,12 +3052,344 @@ fn extract_reply_id(msg: &wa::Message) -> Option<String> {
         .or_else(|| msg.image_message.as_option().and_then(|m| m.context_info.as_option()))
         .or_else(|| msg.video_message.as_option().and_then(|m| m.context_info.as_option()))
         .or_else(|| msg.document_message.as_option().and_then(|m| m.context_info.as_option()))
-        .or_else(|| msg.audio_message.as_option().and_then(|m| m.context_info.as_option()));
+        .or_else(|| msg.audio_message.as_option().and_then(|m| m.context_info.as_option()))
+        .or_else(|| msg.location_message.as_option().and_then(|m| m.context_info.as_option()))
+        .or_else(|| msg.live_location_message.as_option().and_then(|m| m.context_info.as_option()))
+        .or_else(|| msg.contact_message.as_option().and_then(|m| m.context_info.as_option()))
+        .or_else(|| msg.contacts_array_message.as_option().and_then(|m| m.context_info.as_option()))
+        .or_else(|| {
+            msg.poll_creation_message
+                .as_option()
+                .or(msg.poll_creation_message_v2.as_option())
+                .or(msg.poll_creation_message_v3.as_option())
+                .and_then(|m| m.context_info.as_option())
+        });
     ctx.and_then(|c| c.stanza_id.clone()).filter(|s| !s.is_empty())
+}
+
+fn poll_choices_from_hashes(options: &[String], hashes: &[Vec<u8>]) -> Option<Vec<usize>> {
+    let mut choices = Vec::new();
+    for hash in hashes {
+        let index = options.iter().position(|option| {
+            whatsapp_rust::wacore::poll::compute_option_hash(option).as_slice() == hash.as_slice()
+        })?;
+        if !choices.contains(&index) {
+            choices.push(index);
+        }
+    }
+    choices.sort_unstable();
+    Some(choices)
+}
+
+fn extract_poll_secret<'a>(raw: &'a wa::Message, base: &'a wa::Message) -> Option<&'a [u8]> {
+    let poll = base
+        .poll_creation_message
+        .as_option()
+        .or(base.poll_creation_message_v2.as_option())
+        .or(base.poll_creation_message_v3.as_option());
+    raw.message_context_info
+        .as_option()
+        .and_then(|c| c.message_secret.as_deref())
+        .filter(|s| s.len() == 32)
+        .or_else(|| {
+            base.message_context_info
+                .as_option()
+                .and_then(|c| c.message_secret.as_deref())
+                .filter(|s| s.len() == 32)
+        })
+        .or_else(|| poll.and_then(|p| p.enc_key.as_deref()).filter(|s| s.len() == 32))
+}
+
+fn extract_vcard_waid(vcard: &str) -> Option<String> {
+    for line in vcard.lines() {
+        let trimmed = line.trim();
+        let upper = trimmed.to_ascii_uppercase();
+        if let Some(idx) = upper.find("WAID=") {
+            let rest = &trimmed[idx + 5..];
+            let digits: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if digits.len() >= 8 {
+                return Some(digits);
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_card<F>(
+    raw: &wa::Message,
+    msg: &wa::Message,
+    creator_jid: &str,
+    stamp: i64,
+    extra_secret: Option<&[u8]>,
+    history_poll_updates: &[wa::PollUpdate],
+    canonical: F,
+    me_jid: &str,
+    chat: &str,
+    is_group: bool,
+) -> Option<String>
+where
+    F: Fn(&str) -> String,
+{
+    if let Some(poll) = msg
+        .poll_creation_message
+        .as_option()
+        .or(msg.poll_creation_message_v2.as_option())
+        .or(msg.poll_creation_message_v3.as_option())
+    {
+        let question = poll
+            .name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Enquete")
+            .to_owned();
+        let options: Vec<String> = poll
+            .options
+            .iter()
+            .filter_map(|opt| opt.option_name.as_deref().filter(|s| !s.is_empty()).map(str::to_owned))
+            .collect();
+        let selectable = poll.selectable_options_count.unwrap_or(0) as usize;
+        let secret = b64(
+            extra_secret
+                .filter(|s| s.len() == 32)
+                .or_else(|| extract_poll_secret(raw, msg)),
+        );
+        eprintln!(
+            "[omajim-wa] poll card chat={chat} creator={creator_jid} has_secret={} raw_ctx={} base_ctx={} enc_key={} extra={} hist_votes={}",
+            secret.is_some(),
+            raw.message_context_info.as_option().and_then(|c| c.message_secret.as_deref()).map(|s| s.len()).unwrap_or(0),
+            msg.message_context_info.as_option().and_then(|c| c.message_secret.as_deref()).map(|s| s.len()).unwrap_or(0),
+            poll.enc_key.as_deref().map(|s| s.len()).unwrap_or(0),
+            extra_secret.map(|s| s.len()).unwrap_or(0),
+            history_poll_updates.len(),
+        );
+
+        let mut votes = serde_json::Map::new();
+        for upd in history_poll_updates {
+            let Some(key) = upd.poll_update_message_key.as_option() else {
+                continue;
+            };
+            let Some(vote) = upd.vote.as_option() else {
+                continue;
+            };
+            let Some(choices) = poll_choices_from_hashes(&options, &vote.selected_options) else {
+                continue;
+            };
+            let from_me = key.from_me.unwrap_or(false);
+            let voter = if from_me {
+                me_jid.to_owned()
+            } else {
+                let raw_sender = key
+                    .participant
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!is_group).then_some(chat));
+                match raw_sender {
+                    Some(s) => canonical(s),
+                    None => continue,
+                }
+            };
+            if !voter.is_empty() {
+                votes.insert(voter, serde_json::json!(choices));
+            }
+        }
+
+        let mut obj = serde_json::Map::new();
+        obj.insert("type".into(), serde_json::json!("poll"));
+        obj.insert("question".into(), serde_json::json!(question));
+        obj.insert("options".into(), serde_json::json!(options));
+        obj.insert("selectable".into(), serde_json::json!(selectable));
+        if !creator_jid.is_empty() {
+            obj.insert("creator".into(), serde_json::json!(creator_jid));
+        }
+        if let Some(sec) = secret {
+            obj.insert("secret".into(), serde_json::json!(sec));
+        }
+        obj.insert("votes".into(), serde_json::Value::Object(votes));
+        return serde_json::to_string(&serde_json::Value::Object(obj)).ok();
+    }
+
+    if let Some(live) = msg.live_location_message.as_option() {
+        let mut obj = serde_json::Map::new();
+        obj.insert("type".into(), serde_json::json!("live_location"));
+        obj.insert("lat".into(), serde_json::json!(live.degrees_latitude.unwrap_or(0.0)));
+        obj.insert("lon".into(), serde_json::json!(live.degrees_longitude.unwrap_or(0.0)));
+        if let Some(cap) = live.caption.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("caption".into(), serde_json::json!(cap));
+        }
+        if let Some(acc) = live.accuracy_in_meters {
+            obj.insert("accuracy".into(), serde_json::json!(acc));
+        }
+        if let Some(spd) = live.speed_in_mps {
+            obj.insert("speed".into(), serde_json::json!(spd));
+        }
+        if let Some(seq) = live.sequence_number {
+            obj.insert("sequence".into(), serde_json::json!(seq));
+        }
+        obj.insert("updated".into(), serde_json::json!(stamp));
+        obj.insert("ended".into(), serde_json::json!(false));
+        obj.insert("newer_on_phone".into(), serde_json::json!(false));
+        if let Some(ref_id) = live
+            .context_info
+            .as_option()
+            .and_then(|c| c.stanza_id.as_deref())
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("ref_id".into(), serde_json::json!(ref_id));
+        }
+        if let Some(thumb) = b64(live.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())) {
+            obj.insert("thumbnail".into(), serde_json::json!(thumb));
+        }
+        return serde_json::to_string(&serde_json::Value::Object(obj)).ok();
+    }
+
+    if let Some(loc) = msg.location_message.as_option() {
+        let is_live = loc.is_live == Some(true);
+        let mut obj = serde_json::Map::new();
+        obj.insert(
+            "type".into(),
+            serde_json::json!(if is_live { "live_location" } else { "location" }),
+        );
+        obj.insert("lat".into(), serde_json::json!(loc.degrees_latitude.unwrap_or(0.0)));
+        obj.insert("lon".into(), serde_json::json!(loc.degrees_longitude.unwrap_or(0.0)));
+        if let Some(name) = loc.name.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("name".into(), serde_json::json!(name));
+        }
+        if let Some(addr) = loc.address.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("address".into(), serde_json::json!(addr));
+        }
+        if is_live {
+            if let Some(acc) = loc.accuracy_in_meters {
+                obj.insert("accuracy".into(), serde_json::json!(acc));
+            }
+            if let Some(spd) = loc.speed_in_mps {
+                obj.insert("speed".into(), serde_json::json!(spd));
+            }
+            obj.insert("updated".into(), serde_json::json!(stamp));
+            obj.insert("ended".into(), serde_json::json!(false));
+            obj.insert("newer_on_phone".into(), serde_json::json!(false));
+        }
+        if let Some(thumb) = b64(loc.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())) {
+            obj.insert("thumbnail".into(), serde_json::json!(thumb));
+        }
+        return serde_json::to_string(&serde_json::Value::Object(obj)).ok();
+    }
+
+    if let Some(contact) = msg.contact_message.as_option() {
+        let name = contact
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Contato");
+        let phones = contact
+            .vcard
+            .as_deref()
+            .map(extract_vcard_phones)
+            .unwrap_or_default();
+        let waid = contact.vcard.as_deref().and_then(extract_vcard_waid);
+        let mut c = serde_json::Map::new();
+        c.insert("name".into(), serde_json::json!(name));
+        c.insert("phones".into(), serde_json::json!(phones));
+        if let Some(w) = waid {
+            c.insert("waid".into(), serde_json::json!(w));
+        }
+        return serde_json::to_string(&serde_json::json!({
+            "type": "contact",
+            "contacts": [serde_json::Value::Object(c)],
+        }))
+        .ok();
+    }
+
+    if let Some(contacts) = msg.contacts_array_message.as_option() {
+        let mut list = Vec::new();
+        for item in &contacts.contacts {
+            let name = item
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Contato");
+            let phones = item
+                .vcard
+                .as_deref()
+                .map(extract_vcard_phones)
+                .unwrap_or_default();
+            let waid = item.vcard.as_deref().and_then(extract_vcard_waid);
+            let mut c = serde_json::Map::new();
+            c.insert("name".into(), serde_json::json!(name));
+            c.insert("phones".into(), serde_json::json!(phones));
+            if let Some(w) = waid {
+                c.insert("waid".into(), serde_json::json!(w));
+            }
+            list.push(serde_json::Value::Object(c));
+        }
+        if !list.is_empty() {
+            return serde_json::to_string(&serde_json::json!({
+                "type": "contact",
+                "contacts": list,
+            }))
+            .ok();
+        }
+    }
+
+    None
 }
 
 fn b64(bytes: Option<&[u8]>) -> Option<String> {
     bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+}
+
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut pos = 12;
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
+        if id == b"ANIM" {
+            return true;
+        }
+        let Some(next) = pos.checked_add(8).and_then(|p| p.checked_add(size)).and_then(|p| p.checked_add(size & 1)) else {
+            break;
+        };
+        pos = next;
+    }
+    false
+}
+
+fn unwrap_message(raw: &wa::Message) -> &wa::Message {
+    let mut msg = raw.get_base_message();
+    for _ in 0..4 {
+        let next = msg
+            .audio_sticker_message
+            .as_option()
+            .and_then(|w| w.message.as_option())
+            .or_else(|| {
+                msg.lottie_sticker_message
+                    .as_option()
+                    .and_then(|w| w.message.as_option())
+            })
+            .or_else(|| {
+                msg.associated_child_message
+                    .as_option()
+                    .and_then(|w| w.message.as_option())
+            });
+        match next {
+            Some(inner) => msg = inner.get_base_message(),
+            None => break,
+        }
+    }
+    msg
 }
 
 fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
@@ -2477,6 +3414,8 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             ptt: None,
             seconds: None,
             waveform: None,
+            animated: None,
+            audio: None,
         };
         return Some(MediaInfo {
             kind: "image".to_owned(),
@@ -2509,6 +3448,8 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             ptt: None,
             seconds: None,
             waveform: None,
+            animated: None,
+            audio: None,
         };
         return Some(MediaInfo {
             kind: "document".to_owned(),
@@ -2534,8 +3475,10 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_length: vid.file_length,
             thumbnail: b64(vid.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())),
             ptt: None,
-            seconds: None,
+            seconds: vid.seconds.filter(|&s| s > 0),
             waveform: None,
+            animated: None,
+            audio: None,
         };
         return Some(MediaInfo {
             kind: "video".to_owned(),
@@ -2547,6 +3490,27 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
     }
     if let Some(stk) = msg.sticker_message.as_option() {
         let mime = stk.mimetype.clone().unwrap_or_else(|| "image/webp".to_owned());
+        let paired_audio = match stk.audio.as_ref() {
+            Some(wa::message::sticker_message::Audio::AudioMessage(aud)) => Some(aud.as_ref()),
+            _ => msg.audio_message.as_option(),
+        };
+        let audio_desc = paired_audio.map(|aud| {
+            Box::new(DownloadDescriptor {
+                kind: "audio".to_owned(),
+                direct_path: aud.direct_path.clone(),
+                url: aud.url.clone(),
+                media_key: b64(aud.media_key.as_deref()),
+                file_sha256: b64(aud.file_sha256.as_deref()),
+                file_enc_sha256: b64(aud.file_enc_sha256.as_deref()),
+                file_length: aud.file_length,
+                thumbnail: None,
+                ptt: Some(false),
+                seconds: aud.seconds.filter(|&s| s > 0),
+                waveform: None,
+                animated: None,
+                audio: None,
+            })
+        });
         let desc = DownloadDescriptor {
             kind: "sticker".to_owned(),
             direct_path: stk.direct_path.clone(),
@@ -2555,10 +3519,12 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             file_sha256: b64(stk.file_sha256.as_deref()),
             file_enc_sha256: b64(stk.file_enc_sha256.as_deref()),
             file_length: stk.file_length,
-            thumbnail: None,
+            thumbnail: b64(stk.png_thumbnail.as_deref().filter(|b| !b.is_empty())),
             ptt: None,
             seconds: None,
             waveform: None,
+            animated: stk.is_animated,
+            audio: audio_desc,
         };
         return Some(MediaInfo {
             kind: "sticker".to_owned(),
@@ -2582,6 +3548,8 @@ fn extract_media(msg: &wa::Message) -> Option<MediaInfo> {
             ptt: Some(aud.ptt.unwrap_or(false)),
             seconds: aud.seconds.filter(|&s| s > 0),
             waveform: aud.waveform.clone().filter(|w| !w.is_empty()),
+            animated: None,
+            audio: None,
         };
         return Some(MediaInfo {
             kind: "audio".to_owned(),

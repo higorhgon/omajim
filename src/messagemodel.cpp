@@ -145,6 +145,28 @@ void MessageModel::applyCorrection(qint64 id, const QString &body, const QString
     emit dataChanged(index(row), index(row), {BodyRole, EditedRole, XhtmlRole});
 }
 
+void MessageModel::revoke(qint64 id, const QString &body, const QString &url) {
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    HistoryEntry &e = m_entries[row];
+    e.kind = QStringLiteral("text");
+    e.body = body;
+    e.url = url;
+    e.filePath.clear();
+    e.fileSize = 0;
+    e.state.clear();
+    e.edited = false;
+    e.xhtml.clear();
+    e.smileys.clear();
+    m_previews.remove(id);
+    m_progress.remove(id);
+    m_reactions.remove(id);
+    emit dataChanged(index(row), index(row),
+                     {KindRole, BodyRole, UrlRole, FilePathRole, FileSizeRole, StateRole,
+                      ProgressRole, EditedRole, PreviewRole, ReactionsRole, SmileysRole, XhtmlRole});
+}
+
 void MessageModel::setPreview(qint64 id, const QString &path) {
     m_previews.insert(id, path);
     const int row = rowOf(id);

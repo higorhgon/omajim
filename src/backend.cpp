@@ -886,6 +886,36 @@ void Backend::setTextSmileys(bool on) {
     emit textSmileysChanged();
 }
 
+bool Backend::autoDownloadImages() const {
+    return m_settings.value("downloads/autoImages", false).toBool();
+}
+
+void Backend::setAutoDownloadImages(bool on) {
+    if (on == autoDownloadImages())
+        return;
+    m_settings.setValue("downloads/autoImages", on);
+    emit autoDownloadChanged();
+    if (on && isWhatsApp() && !m_currentChat.isEmpty()) {
+        for (const HistoryEntry &entry : m_messages.entries())
+            ensurePreview(entry);
+    }
+}
+
+bool Backend::autoDownloadVideos() const {
+    return m_settings.value("downloads/autoVideos", false).toBool();
+}
+
+void Backend::setAutoDownloadVideos(bool on) {
+    if (on == autoDownloadVideos())
+        return;
+    m_settings.setValue("downloads/autoVideos", on);
+    emit autoDownloadChanged();
+    if (on && isWhatsApp() && !m_currentChat.isEmpty()) {
+        for (const HistoryEntry &entry : m_messages.entries())
+            ensurePreview(entry);
+    }
+}
+
 QString Backend::connectionState() const {
     if (isWhatsApp()) {
         if (m_waState == QLatin1String("connected"))
@@ -1934,8 +1964,11 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
             if (privateMessage || mention) {
                 if (m_notifier && notifications()) {
                     const QString name = m_contacts.nameOf(entry.peer);
-                    const QString body = entry.kind == "file" ? tr("Wants to send you %1").arg(entry.body)
-                                                              : entry.body.left(200);
+                    const QString body = entry.kind == "file"
+                        ? (entry.url.startsWith(QLatin1String("wa-media:"))
+                           ? previewOf(entry).left(200)
+                           : tr("Wants to send you %1").arg(entry.body))
+                        : entry.body.left(200);
                     if (privateMessage)
                         notify(entry.peer, name, body);
                     else
@@ -3289,8 +3322,10 @@ QVariantList Backend::roomParticipants() const {
         for (const QString &j : jids) {
             const bool isSelf = (j == m_jid);
             const QString nick = isSelf && !m_ownNickname.isEmpty() ? m_ownNickname : m_contacts.nameOf(j);
+            const QString avPath = m_avatars ? m_avatars->pathFor(j) : QString();
             list << QVariantMap{{"nickname", nick},
                                 {"jid", j},
+                                {"avatar", avPath.isEmpty() ? QString() : fileUrl(avPath)},
                                 {"role", QString()},
                                 {"affiliation", QString()},
                                 {"self", isSelf}};
@@ -3307,12 +3342,18 @@ QVariantList Backend::roomParticipants() const {
         return list;
     const QString self = room->nickname().value();
     const auto participants = room->participants();
-    for (const QXmppMucParticipant &participant : participants)
+    for (const QXmppMucParticipant &participant : participants) {
+        const QString bare = QXmppUtils::jidToBareJid(participant.jid().value());
+        const bool isSelf = (participant.nickname().value() == self);
+        const QString avKey = !bare.isEmpty() ? bare : (isSelf ? m_jid : QString());
+        const QString avPath = (!avKey.isEmpty() && m_avatars) ? m_avatars->pathFor(avKey) : QString();
         list << QVariantMap{{"nickname", participant.nickname().value()},
-                            {"jid", QXmppUtils::jidToBareJid(participant.jid().value())},
+                            {"jid", bare},
+                            {"avatar", avPath.isEmpty() ? QString() : fileUrl(avPath)},
                             {"role", roleName(participant.role().value())},
                             {"affiliation", affiliationName(participant.affiliation().value())},
-                            {"self", participant.nickname().value() == self}};
+                            {"self", isSelf}};
+    }
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(list.begin(), list.end(), [&](const QVariant &a, const QVariant &b) {
@@ -3637,7 +3678,15 @@ QString Backend::formatMessage(const QString &body, const QString &linkColor, co
         if (!html.isEmpty())
             return html;
     }
-    return TextFormat::toHtml(body, linkColor, quoteColor, images, textSmileys(), forwarded);
+    const QString html = TextFormat::toHtml(body, linkColor, quoteColor, images, textSmileys(), forwarded);
+    const int onlyCount = images.isEmpty() ? TextFormat::emojiOnlyCount(body) : 0;
+    if (onlyCount >= 1 && onlyCount <= 3)
+        return html;
+    return TextFormat::scaleInlineEmojis(html, 17);
+}
+
+int Backend::emojiOnlyCount(const QString &text) const {
+    return TextFormat::emojiOnlyCount(text);
 }
 
 void Backend::attachSmileys(QXmppMessage &message, HistoryEntry &entry, const QString &xhtml) const {
@@ -3885,6 +3934,41 @@ static QImage blurThumbnail(const QImage &src) {
 }
 
 void Backend::ensurePreview(const HistoryEntry &entry) {
+    if (entry.url.startsWith(QLatin1String("wa-card:"))) {
+        const QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(8).toUtf8()).object();
+        const QString type = obj.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("poll") && obj.value(QStringLiteral("secret")).toString().isEmpty()) {
+            requestWhatsAppCardRecovery(entry);
+            return;
+        }
+        if (type == QLatin1String("location") || type == QLatin1String("live_location")) {
+            const QString thumbB64 = obj.value(QStringLiteral("thumbnail")).toString();
+            if (!thumbB64.isEmpty()) {
+                const QString hash = QString::fromLatin1(
+                    QCryptographicHash::hash(thumbB64.toLatin1(), QCryptographicHash::Sha1).toHex());
+                const QString path = QDir(m_dataDirectory).filePath(
+                    "accounts/" + m_jid + "/previews/card_" + hash + ".jpg");
+                if (QFileInfo::exists(path)) {
+                    showPreview(entry.id, path);
+                    return;
+                }
+                if (QDir().mkpath(QFileInfo(path).absolutePath())) {
+                    QImage img;
+                    if (img.loadFromData(QByteArray::fromBase64(thumbB64.toLatin1()))
+                        && img.save(path, "JPEG", 88)) {
+                        showPreview(entry.id, path);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (entry.kind == QLatin1String("text") && entry.url.isEmpty() && isWhatsApp()) {
+        const QString trimmed = entry.body.trimmed();
+        if (trimmed.startsWith(QStringLiteral("📊 ")) || trimmed.startsWith(QStringLiteral("📍 ")))
+            requestWhatsAppCardRecovery(entry);
+        return;
+    }
     if (entry.kind != "file")
         return;
     if (entry.url.startsWith(QLatin1String("wa-media:"))) {
@@ -3906,16 +3990,57 @@ void Backend::ensurePreview(const HistoryEntry &entry) {
             }
             return;
         }
-        const bool isImg = kind == QLatin1String("image") || kind == QLatin1String("sticker")
-                           || TextFormat::isImageName(entry.filePath);
+        if (kind == QLatin1String("sticker")) {
+            if (entry.state == "done" && !entry.filePath.isEmpty() && QFileInfo::exists(entry.filePath)) {
+                showPreview(entry.id, entry.filePath);
+            } else if (entry.state == "remote"
+                       && m_wa && m_waState == QLatin1String("connected")
+                       && entry.fileSize <= 5 * 1024 * 1024
+                       && !m_waDownloads.contains(entry.xmppId)) {
+                downloadWhatsAppSticker(entry.id, true);
+            }
+            if (obj.contains(QStringLiteral("audio"))
+                && m_wa && m_waState == QLatin1String("connected")
+                && !entry.xmppId.isEmpty()) {
+                downloadWhatsAppStickerAudio(entry.id, true);
+            }
+            return;
+        }
+        const bool isVideo = kind == QLatin1String("video");
+        const bool isImg = kind == QLatin1String("image")
+                           || (!isVideo && TextFormat::isImageName(entry.filePath));
         if (isImg && !entry.filePath.isEmpty() && entry.state == "done" && QFileInfo::exists(entry.filePath)) {
             showPreview(entry.id, entry.filePath);
             return;
         }
+        // Auto-download WhatsApp images / videos when enabled in Preferences.
+        if (entry.state == "remote"
+            && m_wa && m_waState == QLatin1String("connected")
+            && !entry.xmppId.isEmpty()
+            && !m_waDownloads.contains(entry.xmppId)
+            && ((kind == QLatin1String("image") && autoDownloadImages())
+                || (isVideo && autoDownloadVideos()))) {
+            downloadWhatsAppFile(entry.id, true);
+        }
         const QString hash = QString::fromLatin1(
             QCryptographicHash::hash(entry.url.toUtf8(), QCryptographicHash::Sha1).toHex());
-        const QString ext = kind == QLatin1String("sticker") ? QStringLiteral(".png") : QStringLiteral(".jpg");
-        const QString path = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + ext);
+        if (isVideo && entry.state == "done") {
+            const QString crispPath = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + "_thumb.jpg");
+            if (QFileInfo::exists(crispPath)) {
+                showPreview(entry.id, crispPath);
+                return;
+            }
+            const QString thumbB64 = obj.value(QStringLiteral("thumbnail")).toString();
+            if (!thumbB64.isEmpty() && QDir().mkpath(QFileInfo(crispPath).absolutePath())) {
+                QImage thumb;
+                if (thumb.loadFromData(QByteArray::fromBase64(thumbB64.toLatin1()))
+                    && thumb.save(crispPath, "JPEG", 88)) {
+                    showPreview(entry.id, crispPath);
+                    return;
+                }
+            }
+        }
+        const QString path = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + ".jpg");
         if (QFileInfo::exists(path)) {
             showPreview(entry.id, path);
             return;
@@ -3933,9 +4058,9 @@ void Backend::ensurePreview(const HistoryEntry &entry) {
                 showPreview(entry.id, path);
             return;
         }
-        // No inline jpeg_thumbnail (common for HistorySync, albums, business bots, and stickers):
+        // No inline jpeg_thumbnail (common for HistorySync, albums, and business bots):
         // fetch the encrypted image into a temporary file, blur it into previews/, and discard the raw file.
-        if ((kind == QLatin1String("image") || kind == QLatin1String("sticker"))
+        if (kind == QLatin1String("image")
             && m_wa && m_waState == QLatin1String("connected")
             && !entry.xmppId.isEmpty()
             && entry.fileSize <= 5 * 1024 * 1024
@@ -4073,8 +4198,110 @@ void Backend::adoptGajim() {
     emit signedInChanged();
 }
 
+static QString entrySummary(const HistoryEntry &entry) {
+    auto formatDur = [](int totalSeconds) {
+        const int s = qMax(0, totalSeconds);
+        return QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0'));
+    };
+    auto captionOf = [](const QString &body, const QString &defaultName) -> QString {
+        const QString clean = body.simplified();
+        if (clean.isEmpty() || clean.compare(defaultName, Qt::CaseInsensitive) == 0)
+            return {};
+        // Bare generated filenames like "image.jpg" or "video.mp4" are not captions.
+        static const QRegularExpression bareFile(QStringLiteral("^\\S+\\.[a-zA-Z0-9]{1,5}$"));
+        if (bareFile.match(clean).hasMatch())
+            return {};
+        return clean;
+    };
+
+    if (entry.kind == QLatin1String("file")) {
+        if (entry.url.startsWith(QLatin1String("wa-media:"))) {
+            const QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(9).toUtf8()).object();
+            const QString kind = obj.value(QStringLiteral("kind")).toString();
+            if (kind == QLatin1String("sticker"))
+                return Backend::tr("Sticker");
+            if (kind == QLatin1String("image")) {
+                const QString cap = captionOf(entry.body, QStringLiteral("image.jpg"));
+                return cap.isEmpty() ? Backend::tr("Photo") : Backend::tr("Photo: %1").arg(cap);
+            }
+            if (kind == QLatin1String("video")) {
+                const QString cap = captionOf(entry.body, QStringLiteral("video.mp4"));
+                return cap.isEmpty() ? Backend::tr("Video") : Backend::tr("Video: %1").arg(cap);
+            }
+            if (kind == QLatin1String("audio")) {
+                const bool ptt = obj.value(QStringLiteral("ptt")).toBool();
+                const int secs = obj.value(QStringLiteral("seconds")).toInt(0);
+                if (ptt)
+                    return secs > 0 ? Backend::tr("Voice message (%1)").arg(formatDur(secs))
+                                    : Backend::tr("Voice message");
+                return secs > 0 ? Backend::tr("Audio (%1)").arg(formatDur(secs))
+                                : Backend::tr("Audio");
+            }
+            if (kind == QLatin1String("document")) {
+                const QString clean = entry.body.simplified();
+                return clean.isEmpty() ? Backend::tr("Document") : Backend::tr("Document: %1").arg(clean);
+            }
+        }
+        const QString clean = entry.body.simplified();
+        const QString lower = (entry.filePath.isEmpty() ? clean : entry.filePath).toLower();
+        if (lower.endsWith(QLatin1String(".webp")) && clean.compare(QLatin1String("sticker.webp"), Qt::CaseInsensitive) == 0)
+            return Backend::tr("Sticker");
+        if (TextFormat::isImageName(lower))
+            return Backend::tr("Photo");
+        if (lower.endsWith(QLatin1String(".mp4")) || lower.endsWith(QLatin1String(".mkv"))
+            || lower.endsWith(QLatin1String(".webm")) || lower.endsWith(QLatin1String(".mov"))
+            || lower.endsWith(QLatin1String(".avi")))
+            return Backend::tr("Video");
+        if (lower.endsWith(QLatin1String(".ogg")) || lower.endsWith(QLatin1String(".opus"))
+            || lower.endsWith(QLatin1String(".mp3")) || lower.endsWith(QLatin1String(".m4a"))
+            || lower.endsWith(QLatin1String(".wav")) || lower.endsWith(QLatin1String(".flac"))
+            || lower.endsWith(QLatin1String(".aac")))
+            return Backend::tr("Audio");
+        return Backend::tr("File: %1").arg(clean);
+    }
+
+    const QString trimmed = entry.body.trimmed();
+    if (entry.url.startsWith(QLatin1String("wa-card:"))) {
+        const QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(8).toUtf8()).object();
+        const QString type = obj.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("revoked"))
+            return Backend::tr("This message was deleted");
+        if (type == QLatin1String("view_once")) {
+            const QString media = obj.value(QStringLiteral("media")).toString();
+            if (media == QLatin1String("photo"))
+                return Backend::tr("View once photo");
+            if (media == QLatin1String("video"))
+                return Backend::tr("View once video");
+            if (media == QLatin1String("voice"))
+                return Backend::tr("View once voice message");
+            if (media == QLatin1String("audio"))
+                return Backend::tr("View once audio");
+            return Backend::tr("View once message");
+        }
+    }
+    if (entry.smileys.size() == 1 && trimmed == entry.smileys.cbegin().key())
+        return Backend::tr("Sticker");
+    if (trimmed.startsWith(QStringLiteral("📍 "))) {
+        const QString firstLine = trimmed.section(QLatin1Char('\n'), 0, 0).mid(3).trimmed();
+        if (firstLine.isEmpty() || firstLine == QLatin1String("Localização"))
+            return Backend::tr("Location");
+        if (firstLine == QLatin1String("Localização em tempo real"))
+            return Backend::tr("Live location");
+        return Backend::tr("Location: %1").arg(firstLine);
+    }
+    if (trimmed.startsWith(QStringLiteral("👤 "))) {
+        const QString firstLine = trimmed.section(QLatin1Char('\n'), 0, 0).mid(3).trimmed();
+        return firstLine.isEmpty() ? Backend::tr("Contact") : Backend::tr("Contact: %1").arg(firstLine);
+    }
+    if (trimmed.startsWith(QStringLiteral("📊 "))) {
+        const QString firstLine = trimmed.section(QLatin1Char('\n'), 0, 0).mid(3).trimmed();
+        return firstLine.isEmpty() ? Backend::tr("Poll") : Backend::tr("Poll: %1").arg(firstLine);
+    }
+    return entry.body.simplified();
+}
+
 QString Backend::previewOf(const HistoryEntry &entry) const {
-    const QString text = entry.kind == "file" ? tr("File: %1").arg(entry.body.simplified()) : entry.body.simplified();
+    const QString text = entrySummary(entry);
     // In a room, who said it.
     return !entry.outgoing && !entry.sender.isEmpty()
         ? QStringLiteral("%1: %2").arg(senderDisplayName(entry.sender), text) : text;
@@ -4316,7 +4543,7 @@ void Backend::decorate(const HistoryEntry &entry) {
         if (original.id != 0) {
             reply.insert("name", original.outgoing ? tr("You")
                                  : !original.sender.isEmpty() ? senderDisplayName(original.sender) : m_contacts.nameOf(original.peer));
-            reply.insert("text", original.kind == "file" ? tr("File: %1").arg(original.body) : original.body.simplified());
+            reply.insert("text", entrySummary(original));
         } else {
             reply.insert("name", QString());
             reply.insert("text", tr("A message that isn't in this history"));
@@ -4680,6 +4907,245 @@ QString Backend::fileUrl(const QString &path) {
 
 QString Backend::localPath(const QString &url) {
     return url.isEmpty() ? QString() : QUrl(url).toLocalFile();
+}
+
+QVariantMap Backend::stickerInfo(const QString &path) {
+    QVariantMap out;
+    const QString local = path.startsWith(QLatin1String("file:")) ? QUrl(path).toLocalFile() : path;
+    QFile file(local);
+    if (local.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return out;
+    const QByteArray bytes = file.read(512 * 1024);
+    if (bytes.size() < 12 || bytes.left(4) != "RIFF" || bytes.mid(8, 4) != "WEBP")
+        return out;
+    qsizetype pos = 12;
+    while (pos + 8 <= bytes.size()) {
+        const QByteArray id = bytes.mid(pos, 4);
+        const quint32 size = quint8(bytes[pos + 4])
+            | (quint32(quint8(bytes[pos + 5])) << 8)
+            | (quint32(quint8(bytes[pos + 6])) << 16)
+            | (quint32(quint8(bytes[pos + 7])) << 24);
+        const qsizetype start = pos + 8;
+        if (start + qsizetype(size) > bytes.size())
+            break;
+        if (id == "EXIF") {
+            const QByteArray chunk = bytes.mid(start, qsizetype(size));
+            const qsizetype first = chunk.indexOf('{');
+            const qsizetype last = chunk.lastIndexOf('}');
+            if (first >= 0 && last > first) {
+                const QJsonObject obj = QJsonDocument::fromJson(chunk.mid(first, last - first + 1)).object();
+                const QString pack = obj.value(QStringLiteral("sticker-pack-name")).toString().trimmed();
+                const QString publisher = obj.value(QStringLiteral("sticker-pack-publisher")).toString().trimmed();
+                if (!pack.isEmpty())
+                    out.insert(QStringLiteral("packName"), pack);
+                if (!publisher.isEmpty())
+                    out.insert(QStringLiteral("publisher"), publisher);
+            }
+            break;
+        }
+        pos = start + qsizetype(size) + (size & 1);
+    }
+    return out;
+}
+
+void Backend::copyImage(const QString &path) const {
+    const QString local = path.startsWith(QLatin1String("file:")) ? QUrl(path).toLocalFile() : path;
+    if (local.isEmpty())
+        return;
+    QImage img(local);
+    if (!img.isNull() && QGuiApplication::clipboard())
+        QGuiApplication::clipboard()->setImage(img);
+}
+
+QVariantList Backend::chatMediaItems() const {
+    QVariantList items;
+    const auto &entries = m_messages.entries();
+    auto isVideoExt = [](const QString &name) {
+        const QString lower = name.toLower();
+        return lower.endsWith(QLatin1String(".mp4")) || lower.endsWith(QLatin1String(".mkv"))
+               || lower.endsWith(QLatin1String(".webm")) || lower.endsWith(QLatin1String(".mov"))
+               || lower.endsWith(QLatin1String(".avi"));
+    };
+    for (int i = 0; i < entries.size(); ++i) {
+        const HistoryEntry &e = entries.at(i);
+        if (e.kind != QLatin1String("file"))
+            continue;
+        bool isImage = false;
+        bool isVideo = false;
+        int seconds = 0;
+        if (e.url.startsWith(QLatin1String("wa-media:"))) {
+            const QJsonObject obj = QJsonDocument::fromJson(e.url.mid(9).toUtf8()).object();
+            const QString kind = obj.value(QStringLiteral("kind")).toString();
+            if (kind == QLatin1String("image"))
+                isImage = true;
+            else if (kind == QLatin1String("video")) {
+                isVideo = true;
+                seconds = obj.value(QStringLiteral("seconds")).toInt(0);
+            } else {
+                continue;
+            }
+        } else {
+            isImage = TextFormat::isImageName(e.filePath) || TextFormat::isImageName(e.body);
+            isVideo = !isImage && (isVideoExt(e.filePath) || isVideoExt(e.body));
+            if (!isImage && !isVideo)
+                continue;
+        }
+        const QString local = (e.state == QLatin1String("done") && !e.filePath.isEmpty()
+                               && QFileInfo::exists(e.filePath))
+                                  ? e.filePath
+                                  : QString();
+        const QString previewUrl = m_messages.data(m_messages.index(i, 0), MessageModel::PreviewRole).toString();
+        QString who;
+        if (e.outgoing)
+            who = tr("You");
+        else if (!e.sender.isEmpty())
+            who = senderDisplayName(e.sender);
+        else
+            who = currentChatName();
+        items << QVariantMap{
+            {QStringLiteral("messageId"), e.id},
+            {QStringLiteral("sender"), who},
+            {QStringLiteral("stamp"), e.stamp.toLocalTime()},
+            {QStringLiteral("body"), e.body},
+            {QStringLiteral("preview"), previewUrl},
+            {QStringLiteral("localPath"), local},
+            {QStringLiteral("transferState"), e.state},
+            {QStringLiteral("isVideo"), isVideo},
+            {QStringLiteral("seconds"), seconds},
+            {QStringLiteral("outgoing"), e.outgoing},
+            {QStringLiteral("fileSize"), Files::formatSize(e.fileSize)},
+        };
+    }
+    return items;
+}
+
+static QString formatDisplayPhone(const QString &jid) {
+    if (!jid.endsWith(QLatin1String("@s.whatsapp.net")))
+        return jid;
+    const QString d = jid.left(jid.indexOf(QLatin1Char('@')));
+    if (d.startsWith(QLatin1String("55")) && d.size() == 13)
+        return QStringLiteral("+55 %1 %2-%3").arg(d.mid(2, 2), d.mid(4, 5), d.mid(9, 4));
+    if (d.startsWith(QLatin1String("55")) && d.size() == 12)
+        return QStringLiteral("+55 %1 %2-%3").arg(d.mid(2, 2), d.mid(4, 4), d.mid(8, 4));
+    return QStringLiteral("+") + d;
+}
+
+QVariantMap Backend::contactDetails(const QString &jid) const {
+    const QString bare = normalizedJid(jid);
+    QVariantMap out;
+    if (bare.isEmpty())
+        return out;
+    const Contact c = m_contacts.contact(bare);
+    const bool isRoom = c.isRoom || m_rooms.contains(bare) || bare.endsWith(QLatin1String("@g.us"));
+    const QString avPath = m_avatars ? m_avatars->pathFor(bare) : QString();
+
+    out.insert(QStringLiteral("jid"), bare);
+    out.insert(QStringLiteral("name"), m_contacts.nameOf(bare));
+    out.insert(QStringLiteral("alias"), c.alias);
+    out.insert(QStringLiteral("rosterName"), ContactModel::displayName(bare, c.name));
+    out.insert(QStringLiteral("phone"), isRoom ? QString() : formatDisplayPhone(bare));
+    out.insert(QStringLiteral("avatar"), avPath.isEmpty() ? QString() : fileUrl(avPath));
+    out.insert(QStringLiteral("avatarPath"), avPath);
+    out.insert(QStringLiteral("isRoom"), isRoom);
+    out.insert(QStringLiteral("muted"), c.muted);
+    out.insert(QStringLiteral("presence"), c.presence);
+    out.insert(QStringLiteral("statusText"), c.statusText);
+
+    // Recent media (photos & videos) and total media count from history.
+    QVariantList recentMedia;
+    int mediaCount = 0;
+    const auto lines = m_history.recent(bare, 300);
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        const HistoryEntry &e = lines.at(i);
+        if (e.kind != QLatin1String("file"))
+            continue;
+        bool isImage = false;
+        bool isVideo = false;
+        bool isDoc = false;
+        if (e.url.startsWith(QLatin1String("wa-media:"))) {
+            const QJsonObject obj = QJsonDocument::fromJson(e.url.mid(9).toUtf8()).object();
+            const QString kind = obj.value(QStringLiteral("kind")).toString();
+            isImage = (kind == QLatin1String("image"));
+            isVideo = (kind == QLatin1String("video"));
+            isDoc = (kind == QLatin1String("document"));
+        } else {
+            isImage = TextFormat::isImageName(e.filePath) || TextFormat::isImageName(e.body);
+            const QString lower = (e.filePath.isEmpty() ? e.body : e.filePath).toLower();
+            isVideo = !isImage && (lower.endsWith(QLatin1String(".mp4")) || lower.endsWith(QLatin1String(".mkv"))
+                                   || lower.endsWith(QLatin1String(".webm")) || lower.endsWith(QLatin1String(".mov")));
+            isDoc = !isImage && !isVideo;
+        }
+        if (!isImage && !isVideo && !isDoc)
+            continue;
+        ++mediaCount;
+        if ((isImage || isVideo) && recentMedia.size() < 6) {
+            QString local = (e.state == QLatin1String("done") && !e.filePath.isEmpty()
+                             && QFileInfo::exists(e.filePath))
+                                ? e.filePath
+                                : QString();
+            QString previewUrl;
+            if (isImage && !local.isEmpty()) {
+                previewUrl = fileUrl(local);
+            } else if (e.url.startsWith(QLatin1String("wa-media:"))) {
+                const QString hash = QString::fromLatin1(
+                    QCryptographicHash::hash(e.url.toUtf8(), QCryptographicHash::Sha1).toHex());
+                const QString crisp = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + "_thumb.jpg");
+                const QString blur = QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + ".jpg");
+                if (isVideo && QFileInfo::exists(crisp))
+                    previewUrl = fileUrl(crisp);
+                else if (QFileInfo::exists(blur))
+                    previewUrl = fileUrl(blur);
+            } else if (!e.url.isEmpty()) {
+                const QString cached = previewPath(e.url);
+                if (QFileInfo::exists(cached))
+                    previewUrl = fileUrl(cached);
+            }
+            recentMedia << QVariantMap{
+                {QStringLiteral("messageId"), e.id},
+                {QStringLiteral("preview"), previewUrl},
+                {QStringLiteral("localPath"), local},
+                {QStringLiteral("isVideo"), isVideo},
+            };
+        }
+    }
+    out.insert(QStringLiteral("mediaCount"), mediaCount);
+    out.insert(QStringLiteral("recentMedia"), recentMedia);
+
+    // Groups in common with this person.
+    QVariantList commonGroups;
+    if (!isRoom) {
+        if (isWhatsApp()) {
+            for (auto it = m_waGroupParticipants.cbegin(); it != m_waGroupParticipants.cend(); ++it) {
+                if (it.value().contains(bare)) {
+                    const QString gJid = it.key();
+                    const QString gAv = m_avatars ? m_avatars->pathFor(gJid) : QString();
+                    commonGroups << QVariantMap{
+                        {QStringLiteral("jid"), gJid},
+                        {QStringLiteral("name"), m_contacts.nameOf(gJid)},
+                        {QStringLiteral("avatar"), gAv.isEmpty() ? QString() : fileUrl(gAv)},
+                    };
+                }
+            }
+        }
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(commonGroups.begin(), commonGroups.end(), [&](const QVariant &a, const QVariant &b) {
+            return collator.compare(a.toMap().value("name").toString(), b.toMap().value("name").toString()) < 0;
+        });
+    } else if (isWhatsApp()) {
+        out.insert(QStringLiteral("participantCount"), m_waGroupParticipants.value(bare).size());
+    }
+    out.insert(QStringLiteral("commonGroups"), commonGroups);
+    return out;
+}
+
+void Backend::toggleMute(const QString &jid) {
+    const QString bare = normalizedJid(jid);
+    if (bare.isEmpty())
+        return;
+    const bool next = !m_contacts.isMuted(bare);
+    m_history.setMuted(bare, next);
+    m_contacts.setMuted(bare, next);
 }
 
 void Backend::syncStickers() {
