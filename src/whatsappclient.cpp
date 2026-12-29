@@ -436,7 +436,9 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
             ? (obj.value(QStringLiteral("muted")).toBool() ? 1 : 0) : -1;
         const int archived = obj.contains(QStringLiteral("archived"))
             ? (obj.value(QStringLiteral("archived")).toBool() ? 1 : 0) : -1;
-        emit chatFlagsChanged(obj.value(QStringLiteral("chat")).toString(), muted, archived);
+        const qint64 pinned = obj.contains(QStringLiteral("pinned"))
+            ? qMax<qint64>(0, obj.value(QStringLiteral("pinned")).toInteger()) : -1;
+        emit chatFlagsChanged(obj.value(QStringLiteral("chat")).toString(), muted, archived, pinned);
     } else if (ev == QLatin1String("poll_vote_raw")) {
         emit pollVoteRawReceived(obj.value(QStringLiteral("chat")).toString(),
                                  obj.value(QStringLiteral("poll_id")).toString(),

@@ -19,6 +19,12 @@ janela: seus contatos à esquerda e a conversa à direita.
   salvos na agenda vêm antes dos nomes com "~" (de quem não está salvo),
   também na aba Contatos. Ctrl+W fecha a conversa; o histórico fica, e uma
   mensagem nova a abre de novo.
+- No WhatsApp, as conversas fixadas no celular ficam no topo, com um alfinete,
+  a fixada por último primeiro; as arquivadas saem da lista, mesmo com
+  mensagem nova, e ficam em "Arquivadas", no alto da barra lateral, que
+  mostra quantas têm algo não lido. Como no WhatsApp, as arquivadas não
+  notificam nem contam no total de não lidas. Fixar, desafixar, arquivar e
+  desarquivar no celular aparece aqui.
 - Apelido local (clique direito → "Definir apelido…"): um nome só neste
   computador, que aparece em todo lugar no lugar do nome do servidor, sem
   alterá-lo. Vazio volta ao nome do servidor.

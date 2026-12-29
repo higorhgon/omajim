@@ -2513,6 +2513,105 @@ private slots:
         QVERIFY(model.data(model.index(model.rowCount() - 1), ContactModel::NameRole).toString().startsWith("~"));
     }
 
+    void whatsAppArchivedAndPinnedConversationsKeepTheirPlace() {
+        ContactModel model;
+        model.setWhatsAppMode(true);
+        const QString ana = "5511900000001@s.whatsapp.net";
+        const QString bia = "5511900000002@s.whatsapp.net";
+        const QString caio = "5511900000003@s.whatsapp.net";
+        const QString duda = "5511900000004@s.whatsapp.net";
+        model.upsert(ana, "Ana");
+        model.upsert(bia, "Bia");
+        model.upsert(caio, "Caio");
+        model.upsert(duda, "Duda");
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        model.setActivity(ana, now.addSecs(-40), "a", false);
+        model.setActivity(bia, now.addSecs(-30), "b", false);
+        model.setActivity(caio, now.addSecs(-20), "c", false);
+        model.setActivity(duda, now.addSecs(-10), "d", false);
+        QSignalSpy archivedCounts(&model, &ContactModel::archivedChanged);
+
+        // Archived: out of the list, a new line or not.
+        model.setArchived(caio, true);
+        model.setActivity(caio, now, "again", false);
+        model.addUnread(caio);
+        QCOMPARE(model.rowCount(), 3);
+        QCOMPARE(model.rowOf(caio), -1);
+        QCOMPARE(model.archivedCount(), 1);
+        QCOMPARE(model.archivedUnread(), 1);
+        QVERIFY(archivedCounts.count() > 0);
+        // Quiet, as WhatsApp keeps it: not in the unread total.
+        model.addUnread(duda);
+        QCOMPARE(model.totalUnread(), 1);
+
+        // Pinned on top, the latest pin first, then the newest line.
+        model.setPinned(ana, 100);
+        model.setPinned(bia, 200);
+        QCOMPARE(model.jidAt(0), bia);
+        QCOMPARE(model.jidAt(1), ana);
+        QCOMPARE(model.jidAt(2), duda);
+        QVERIFY(model.data(model.index(0), ContactModel::PinnedRole).toBool());
+        QVERIFY(!model.data(model.index(2), ContactModel::PinnedRole).toBool());
+
+        // The Archived list, in place of the others.
+        model.setShowArchived(true);
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.jidAt(0), caio);
+        // A search still finds everyone.
+        model.setFilter("ana");
+        QCOMPARE(model.jidAt(0), ana);
+        model.setFilter({});
+        model.setShowArchived(false);
+
+        // Unarchived and unpinned, back by its newest line.
+        model.setArchived(caio, false);
+        model.setPinned(bia, 0);
+        QCOMPARE(model.archivedCount(), 0);
+        QCOMPARE(model.totalUnread(), 2);
+        QCOMPARE(model.jidAt(0), ana);
+        QCOMPARE(model.jidAt(1), caio);
+    }
+
+    void historyKeepsArchivedAndPinnedConversations() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("history.sqlite");
+        {
+            History history;
+            QVERIFY(history.open(path));
+            history.setArchived("ana@s.whatsapp.net", true);
+            history.setPinned("bia@s.whatsapp.net", 1700000000);
+            history.setPinned("caio@s.whatsapp.net", 1700000001);
+            history.setPinned("caio@s.whatsapp.net", 0);
+            history.setMuted("ana@s.whatsapp.net", true);
+        }
+        History history;
+        QVERIFY(history.open(path));
+        QCOMPARE(history.archivedChats(), QSet<QString>{"ana@s.whatsapp.net"});
+        QCOMPARE(history.pinnedChats(), (QHash<QString, qint64>{{"bia@s.whatsapp.net", 1700000000}}));
+        // Each flag on its own: archiving left the mute alone.
+        QCOMPARE(history.mutedChats(), QSet<QString>{"ana@s.whatsapp.net"});
+        history.setArchived("ana@s.whatsapp.net", false);
+        QVERIFY(history.archivedChats().isEmpty());
+
+        // A database from before the columns gets them.
+        const QString old = dir.filePath("old.sqlite");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "old-history");
+            db.setDatabaseName(old);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("CREATE TABLE chats (peer TEXT PRIMARY KEY, open INTEGER NOT NULL)"));
+            QVERIFY(query.exec("INSERT INTO chats (peer, open) VALUES ('dora@s.whatsapp.net', 1)"));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("old-history");
+        History upgraded;
+        QVERIFY2(upgraded.open(old), qPrintable(upgraded.errorString()));
+        upgraded.setPinned("dora@s.whatsapp.net", 5);
+        QCOMPARE(upgraded.pinnedChats().value("dora@s.whatsapp.net"), qint64(5));
+        QVERIFY(upgraded.openChats().contains("dora@s.whatsapp.net"));
+    }
+
     void openConversationsListNewestFirst() {
         ContactModel model;
         model.upsert("zoe@example.org", "Zoe");

@@ -4,7 +4,10 @@
 #include <QUrl>
 #include <algorithm>
 
-ContactModel::ContactModel(QObject *parent) : QAbstractListModel(parent) {}
+ContactModel::ContactModel(QObject *parent) : QAbstractListModel(parent) {
+    // The archived list's counts follow the unread ones, and the rows.
+    connect(this, &ContactModel::totalUnreadChanged, this, &ContactModel::archivedChanged);
+}
 
 int ContactModel::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : m_rows.size();
@@ -29,6 +32,8 @@ QVariant ContactModel::data(const QModelIndex &index, int role) const {
     case LastMessageRole: return contact.lastMessage;
     case LastOutgoingRole: return contact.lastOutgoing;
     case DraftRole: return contact.draft;
+    case PinnedRole: return contact.pinned > 0;
+    case ArchivedRole: return contact.archived;
     // The section a contact is listed under: "#rooms" for group chats, the
     // first group, or empty for none (the window names those two).
     case GroupRole: return contact.isRoom ? QStringLiteral("#rooms") : contact.groups.value(0);
@@ -40,7 +45,7 @@ QHash<int, QByteArray> ContactModel::roleNames() const {
     return {{JidRole, "jid"}, {NameRole, "name"}, {PresenceRole, "presence"},
             {StatusTextRole, "statusText"}, {UnreadRole, "unread"}, {MutedRole, "muted"}, {AvatarRole, "avatar"}, {IsRoomRole, "isRoom"}, {AliasRole, "alias"}, {RosterNameRole, "rosterName"},
             {LastActivityRole, "lastActivity"}, {LastMessageRole, "lastMessage"}, {LastOutgoingRole, "lastOutgoing"},
-            {GroupRole, "group"}, {DraftRole, "draft"}};
+            {GroupRole, "group"}, {DraftRole, "draft"}, {PinnedRole, "pinned"}, {ArchivedRole, "archived"}};
 }
 
 QString ContactModel::displayName(const QString &jid, const QString &name) {
@@ -61,10 +66,55 @@ void ContactModel::setFilter(const QString &filter) {
 int ContactModel::totalUnread() const {
     int total = 0;
     for (const Contact &contact : m_contacts) {
-        if (!contact.muted)
+        if (!contact.muted && !contact.archived)
             total += contact.unread;
     }
     return total;
+}
+
+int ContactModel::archivedCount() const {
+    int count = 0;
+    for (const Contact &contact : m_contacts) {
+        if (contact.archived && contact.open)
+            ++count;
+    }
+    return count;
+}
+
+int ContactModel::archivedUnread() const {
+    int count = 0;
+    for (const Contact &contact : m_contacts) {
+        if (contact.archived && contact.open && contact.unread > 0)
+            ++count;
+    }
+    return count;
+}
+
+void ContactModel::setShowArchived(bool show) {
+    if (show == m_showArchived)
+        return;
+    m_showArchived = show;
+    emit showArchivedChanged();
+    rebuild();
+}
+
+void ContactModel::setArchived(const QString &jid, bool archived) {
+    auto it = m_contacts.find(jid);
+    if (it == m_contacts.end() || it->archived == archived)
+        return;
+    it->archived = archived;
+    rebuild();
+    if (it->unread > 0)
+        emit totalUnreadChanged();
+}
+
+void ContactModel::setPinned(const QString &jid, qint64 pinnedAt) {
+    auto it = m_contacts.find(jid);
+    const qint64 value = qMax<qint64>(0, pinnedAt);
+    if (it == m_contacts.end() || it->pinned == value)
+        return;
+    it->pinned = value;
+    rebuild();
 }
 
 void ContactModel::upsert(const QString &jid, const QString &name) {
@@ -389,7 +439,8 @@ void ContactModel::rebuild() {
         m_batchDirty = true;
         return;
     }
-    const QStringList rows = ordered(m_filter, m_browsing);
+    const QStringList rows = ordered(m_filter, m_browsing, m_showArchived);
+    emit archivedChanged();
     if (rows == m_rows) {
         for (const QString &jid : rows)
             refreshRow(jid);
@@ -413,7 +464,7 @@ QVariantList ContactModel::destinations(const QString &text) const {
     return list;
 }
 
-QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
+QStringList ContactModel::ordered(const QString &filter, bool browsing, bool archived) const {
     struct Entry {
         QString jid;
         QString name;
@@ -426,6 +477,8 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
         bool saved = true;
         // The search appears as typed in a name, the address or a group.
         bool direct = false;
+        // When it was pinned; 0 when not.
+        qint64 pinned = 0;
     };
     QList<Entry> entries;
     entries.reserve(m_contacts.size());
@@ -461,11 +514,15 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
                 continue;
             }
             const bool hiddenOffline = !m_showOffline && !contact.isRoom && contact.presence == "offline";
-            if (browsing ? !hiddenOffline : contact.open) {
+            // The open conversations go in one list or the other, archived
+            // or not.
+            if (browsing ? !hiddenOffline : contact.open && contact.archived == archived) {
                 QString sec;
                 if (browsing)
                     sec = contact.isRoom ? QStringLiteral("0") : contact.groups.isEmpty() ? QStringLiteral("2") : "1" + contact.groups.first();
-                entries.push_back({contact.jid, sortName, sec, contact.lastActivity, contact.presence != "offline", false, 0});
+                Entry entry{contact.jid, sortName, sec, contact.lastActivity, contact.presence != "offline", false, 0};
+                entry.pinned = browsing ? 0 : contact.pinned;
+                entries.push_back(entry);
             }
             continue;
         }
@@ -523,8 +580,11 @@ QStringList ContactModel::ordered(const QString &filter, bool browsing) const {
             return cmpText(a.name, b.name) < 0;
         });
     } else if (needle.isEmpty()) {
-        // Open conversations: the latest activity first, as in Gajim.
+        // Open conversations: the pinned ones on top, the latest pin first,
+        // as in WhatsApp; then the latest activity first, as in Gajim.
         std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+            if (a.pinned != b.pinned)
+                return a.pinned > b.pinned;
             if (a.lastActivity != b.lastActivity)
                 return a.lastActivity > b.lastActivity;
             return cmpText(a.name, b.name) < 0;

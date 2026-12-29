@@ -1528,6 +1528,19 @@ void Backend::openHistory() {
     const QSet<QString> muted = m_history.mutedChats();
     for (const QString &jid : muted)
         m_contacts.setMuted(jid, true);
+    // WhatsApp's archived and pinned conversations, as last synced. An
+    // archived one with lines shows in the Archived list.
+    for (const QString &jid : m_history.archivedChats()) {
+        m_contacts.ensure(jid);
+        m_contacts.setArchived(jid, true);
+        if (isWhatsApp() && !m_contacts.isOpen(jid) && m_history.lastLine(jid).id != 0)
+            openConversation(jid);
+    }
+    const QHash<QString, qint64> pinned = m_history.pinnedChats();
+    for (auto it = pinned.cbegin(); it != pinned.cend(); ++it) {
+        m_contacts.ensure(it.key());
+        m_contacts.setPinned(it.key(), it.value());
+    }
     const auto unread = m_history.unreadCounts();
     for (auto it = unread.cbegin(); it != unread.cend(); ++it) {
         if (isWhatsApp()) {
@@ -1952,10 +1965,12 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
     if (entry.peer != m_currentChat || !m_windowActive) {
         m_contacts.addUnread(entry.peer);
         m_history.setUnread(entry.peer, m_contacts.contact(entry.peer).unread);
+        // An archived conversation is quiet, as WhatsApp keeps it.
+        const bool quiet = m_contacts.isMuted(entry.peer) || m_contacts.isArchived(entry.peer);
         if (delivery == Delivery::Archived) {
-            if (!m_contacts.isMuted(entry.peer))
+            if (!quiet)
                 ++m_archivedUnread;
-        } else if (m_status != "dnd" && !m_contacts.isMuted(entry.peer)) {
+        } else if (m_status != "dnd" && !quiet) {
             // A busy group chat would notify all day; only being named, or
             // a private message, is worth it.
             const bool privateMessage = !m_rooms.contains(entry.peer);

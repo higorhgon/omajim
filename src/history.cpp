@@ -1,5 +1,7 @@
 #include "history.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -106,7 +108,8 @@ bool History::open(const QString &path) {
                                " approved INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS chats (peer TEXT PRIMARY KEY, open INTEGER NOT NULL,"
-                               " unread INTEGER NOT NULL DEFAULT 0, muted INTEGER NOT NULL DEFAULT 0)") &&
+                               " unread INTEGER NOT NULL DEFAULT 0, muted INTEGER NOT NULL DEFAULT 0,"
+                               " archived INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS aliases (jid TEXT PRIMARY KEY, alias TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS drafts (peer TEXT PRIMARY KEY, runs TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS reactions (peer TEXT NOT NULL, message_id TEXT NOT NULL,"
@@ -150,11 +153,13 @@ bool History::open(const QString &path) {
         db.close();
         return false;
     }
-    if (!chatColumns.contains("muted") &&
-        !query.exec("ALTER TABLE chats ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")) {
-        m_error = query.lastError().text();
-        db.close();
-        return false;
+    for (const char *column : {"muted", "archived", "pinned"}) {
+        if (!chatColumns.contains(QLatin1String(column)) &&
+            !query.exec(QStringLiteral("ALTER TABLE chats ADD COLUMN %1 INTEGER NOT NULL DEFAULT 0").arg(QLatin1String(column)))) {
+            m_error = query.lastError().text();
+            db.close();
+            return false;
+        }
     }
     m_error.clear();
     return true;
@@ -610,6 +615,50 @@ void History::setMuted(const QString &peer, bool muted) {
                   " ON CONFLICT(peer) DO UPDATE SET muted = excluded.muted");
     query.addBindValue(peer);
     query.addBindValue(muted ? 1 : 0);
+    query.exec();
+}
+
+QSet<QString> History::archivedChats() const {
+    QSet<QString> archived;
+    if (!isOpen())
+        return archived;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    if (query.exec("SELECT peer FROM chats WHERE archived != 0"))
+        while (query.next())
+            archived.insert(query.value(0).toString());
+    return archived;
+}
+
+void History::setArchived(const QString &peer, bool archived) {
+    if (!isOpen() || peer.isEmpty())
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("INSERT INTO chats (peer, open, archived) VALUES (?, 0, ?)"
+                  " ON CONFLICT(peer) DO UPDATE SET archived = excluded.archived");
+    query.addBindValue(peer);
+    query.addBindValue(archived ? 1 : 0);
+    query.exec();
+}
+
+QHash<QString, qint64> History::pinnedChats() const {
+    QHash<QString, qint64> pinned;
+    if (!isOpen())
+        return pinned;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    if (query.exec("SELECT peer, pinned FROM chats WHERE pinned != 0"))
+        while (query.next())
+            pinned.insert(query.value(0).toString(), query.value(1).toLongLong());
+    return pinned;
+}
+
+void History::setPinned(const QString &peer, qint64 pinnedAt) {
+    if (!isOpen() || peer.isEmpty())
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("INSERT INTO chats (peer, open, pinned) VALUES (?, 0, ?)"
+                  " ON CONFLICT(peer) DO UPDATE SET pinned = excluded.pinned");
+    query.addBindValue(peer);
+    query.addBindValue(std::max<qint64>(0, pinnedAt));
     query.exec();
 }
 

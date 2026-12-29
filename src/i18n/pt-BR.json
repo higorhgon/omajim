@@ -670,5 +670,8 @@
   "No responses yet": "Nenhuma resposta ainda",
   "Organizer": "Organizador",
   "%n person(s)": {"one": "%n pessoa", "other": "%n pessoas"},
-  "To RSVP to this event, respond in WhatsApp on your phone.": "Para confirmar presença neste evento, responda pelo WhatsApp no celular."
+  "To RSVP to this event, respond in WhatsApp on your phone.": "Para confirmar presença neste evento, responda pelo WhatsApp no celular.",
+  "Archived": "Arquivadas",
+  "Back from the archived conversations": "Voltar das conversas arquivadas",
+  "Pinned": "Fixada"
 }

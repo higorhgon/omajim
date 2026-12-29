@@ -546,7 +546,7 @@ private:
                                   qint64 durationMs, double speed, const QVariantList &waveform);
     void handleWhatsAppVoiceAnalyzed(const QString &id, const QString &chat, int seconds,
                                      const QVariantList &waveform);
-    void handleWhatsAppChatFlags(const QString &chat, int muted, int archived);
+    void handleWhatsAppChatFlags(const QString &chat, int muted, int archived, qint64 pinned = -1);
     void handleWhatsAppPollVoteRaw(const QString &chat, const QString &pollId, const QString &voter,
                                    const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
     void handleWhatsAppPollVoteDecrypted(const QString &chat, const QString &pollId,

@@ -649,6 +649,51 @@ Rectangle {
             }
         }
 
+        // WhatsApp's Archived: a row that opens the archived conversations
+        // in place of the others, and leads back from them.
+        ItemDelegate {
+            id: archivedRow
+            objectName: "archivedRow"
+            readonly property bool inside: backend.contacts.showArchived
+            visible: backend.protocol === "whatsapp" && !backend.showAllContacts && !pane.searching
+                     && !backend.sidebarCollapsed && (inside || backend.contacts.archivedCount > 0)
+            Layout.fillWidth: true
+            implicitHeight: 44
+            leftPadding: 20
+            rightPadding: 16
+            focusPolicy: Qt.NoFocus
+            onClicked: backend.contacts.showArchived = !inside
+            background: Rectangle {
+                color: archivedRow.hovered ? pane.ui.hover : "transparent"
+            }
+            contentItem: RowLayout {
+                spacing: 12
+                AppIcon {
+                    implicitWidth: 18
+                    implicitHeight: 18
+                    name: archivedRow.inside ? "chevron-left" : "archive"
+                    color: pane.ui.muted
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Archived")
+                    color: pane.ui.foreground
+                    font.weight: archivedRow.inside ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideRight
+                }
+                // How many have something unread, as WhatsApp counts them;
+                // or how many there are.
+                Label {
+                    visible: !archivedRow.inside
+                    text: backend.contacts.archivedUnread > 0 ? backend.contacts.archivedUnread : backend.contacts.archivedCount
+                    color: backend.contacts.archivedUnread > 0 ? pane.ui.accent : pane.ui.muted
+                    font.pixelSize: 12
+                    font.weight: backend.contacts.archivedUnread > 0 ? Font.DemiBold : Font.Normal
+                }
+            }
+            Accessible.name: archivedRow.inside ? qsTr("Back from the archived conversations") : qsTr("Archived")
+        }
+
         ListView {
             id: list
             Layout.fillWidth: true
@@ -722,6 +767,7 @@ Rectangle {
                 required property string rosterName
                 required property string group
                 required property string draft
+                required property bool pinned
                 // Left written in a conversation other than the open one.
                 readonly property bool showsDraft: !pane.searching && draft !== "" && !selected
                 function displayAddress(raw) {
@@ -850,6 +896,15 @@ Rectangle {
                                 color: row.selected ? row.ink : pane.ui.muted
                                 opacity: row.selected ? 0.75 : 1
                                 font.pixelSize: 11
+                            }
+                            // Pinned on WhatsApp, as there: on top, with a pin.
+                            AppIcon {
+                                visible: row.pinned && !pane.searching && !backend.contacts.browsing
+                                implicitWidth: 13
+                                implicitHeight: 13
+                                name: "pushpin"
+                                color: row.selected ? row.ink : pane.ui.muted
+                                Accessible.name: qsTr("Pinned")
                             }
                         }
                         // The newest line in the list of conversations; the

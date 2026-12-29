@@ -135,6 +135,12 @@ public:
     // Conversations muted on WhatsApp (excluded from unread totals & alerts).
     QSet<QString> mutedChats() const;
     void setMuted(const QString &peer, bool muted);
+    // Conversations archived on WhatsApp, out of the list of conversations.
+    QSet<QString> archivedChats() const;
+    void setArchived(const QString &peer, bool archived);
+    // Conversations pinned on WhatsApp, with when (seconds); 0 unpins.
+    QHash<QString, qint64> pinnedChats() const;
+    void setPinned(const QString &peer, qint64 pinnedAt);
     // The newest line of a conversation; id 0 when there's none.
     HistoryEntry lastLine(const QString &peer) const;
     // The text lines of a conversation that contain a search, oldest first,

@@ -450,6 +450,9 @@ enum OutEvent {
         muted: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         archived: Option<bool>,
+        // When it was pinned, in seconds; 0 once unpinned.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pinned: Option<i64>,
     },
     PollVoteRaw {
         chat: String,
@@ -525,6 +528,11 @@ struct BatchChat {
     unread: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<bool>,
+    // When it was pinned, in seconds; 0 when it isn't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pinned: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -2515,6 +2523,7 @@ impl Worker {
                     chat,
                     muted: Some(muted),
                     archived: None,
+                    pinned: None,
                 });
             }
             E::ArchiveUpdate(update) => {
@@ -2530,6 +2539,36 @@ impl Worker {
                     chat,
                     muted: None,
                     archived: Some(update.action.archived.unwrap_or(false)),
+                    pinned: None,
+                });
+            }
+            E::PinUpdate(update) => {
+                if update.jid.is_lid()
+                    && !self.lid_to_pn.contains_key(update.jid.user_base())
+                    && let Some(client) = self.client.clone()
+                    && let Ok(Some(entry)) = client.get_lid_pn_entry(&update.jid).await
+                {
+                    self.learn_lid_user(&entry.lid, &entry.phone_number);
+                }
+                let chat = self.canonical(&update.jid);
+                if chat.ends_with("@newsletter") {
+                    return;
+                }
+                // The pins go in the order they were made, newest on top.
+                let pinned = if update.action.pinned.unwrap_or(false) {
+                    update
+                        .action_timestamp
+                        .unwrap_or(update.timestamp)
+                        .timestamp()
+                        .max(1)
+                } else {
+                    0
+                };
+                self.sink.emit(&OutEvent::ChatFlags {
+                    chat,
+                    muted: None,
+                    archived: None,
+                    pinned: Some(pinned),
                 });
             }
             E::ChatPresence(p) => {
@@ -2810,7 +2849,6 @@ impl Worker {
                 || raw_id == "status@broadcast"
                 || raw_id.ends_with("@broadcast")
                 || raw_id.ends_with("@newsletter")
-                || conv.archived.unwrap_or(false)
             {
                 continue;
             }
@@ -3037,6 +3075,8 @@ impl Worker {
                     conv.unread_count.map(|u| u as i64)
                 },
                 muted,
+                archived: conv.archived,
+                pinned: conv.pinned.map(i64::from),
             });
             batch_messages.extend(conv_messages);
         }

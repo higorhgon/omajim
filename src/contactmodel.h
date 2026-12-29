@@ -20,6 +20,12 @@ struct Contact {
     bool muted = false;
     // A group chat (XEP-0045) rather than a person.
     bool isRoom = false;
+    // Archived on WhatsApp: out of the list of conversations, in its own
+    // list, and quiet as if muted.
+    bool archived = false;
+    // Pinned on WhatsApp: when (seconds), to keep the pins on top in the
+    // order they were made; 0 when not pinned.
+    qint64 pinned = 0;
     // The roster's groups for a person.
     QStringList groups;
     // In the list of open conversations, and its newest line for the
@@ -57,10 +63,17 @@ class ContactModel : public QAbstractListModel {
     // InactiveDays (an account the server disabled never comes back) never
     // show, in the roster or a search; an open conversation always does.
     Q_PROPERTY(bool showOffline READ showOffline WRITE setShowOffline NOTIFY showOfflineChanged)
+    // Without a search, the archived conversations in place of the others,
+    // as WhatsApp's Archived list.
+    Q_PROPERTY(bool showArchived READ showArchived WRITE setShowArchived NOTIFY showArchivedChanged)
+    // How many conversations are archived, and how many of them have
+    // something unread.
+    Q_PROPERTY(int archivedCount READ archivedCount NOTIFY archivedChanged)
+    Q_PROPERTY(int archivedUnread READ archivedUnread NOTIFY archivedChanged)
 
 public:
     enum Role { JidRole = Qt::UserRole + 1, NameRole, PresenceRole, StatusTextRole, UnreadRole, MutedRole, AvatarRole, IsRoomRole, AliasRole, RosterNameRole,
-                LastActivityRole, LastMessageRole, LastOutgoingRole, GroupRole, DraftRole };
+                LastActivityRole, LastMessageRole, LastOutgoingRole, GroupRole, DraftRole, PinnedRole, ArchivedRole };
 
     explicit ContactModel(QObject *parent = nullptr);
 
@@ -75,6 +88,10 @@ public:
     int totalUnread() const;
     bool showOffline() const { return m_showOffline; }
     void setShowOffline(bool show);
+    bool showArchived() const { return m_showArchived; }
+    void setShowArchived(bool show);
+    int archivedCount() const;
+    int archivedUnread() const;
     void setWhatsAppMode(bool on);
     void beginBatch();
     void endBatch();
@@ -112,6 +129,9 @@ public:
     void clearUnread(const QString &jid);
     void setMuted(const QString &jid, bool muted);
     bool isMuted(const QString &jid) const { return m_contacts.value(jid).muted; }
+    void setArchived(const QString &jid, bool archived);
+    bool isArchived(const QString &jid) const { return m_contacts.value(jid).archived; }
+    void setPinned(const QString &jid, qint64 pinnedAt);
 
     bool contains(const QString &jid) const { return m_contacts.contains(jid); }
     Contact contact(const QString &jid) const { return m_contacts.value(jid); }
@@ -131,15 +151,17 @@ signals:
     void filterChanged();
     void browsingChanged();
     void showOfflineChanged();
+    void showArchivedChanged();
+    void archivedChanged();
     void countChanged();
     void totalUnreadChanged();
     void contactChanged(const QString &jid);
 
 private:
     void rebuild();
-    // The rows for a search, or for none: the open conversations, or with
-    // browsing every contact and room.
-    QStringList ordered(const QString &filter, bool browsing) const;
+    // The rows for a search, or for none: the open conversations (or the
+    // archived ones), or with browsing every contact and room.
+    QStringList ordered(const QString &filter, bool browsing, bool archived = false) const;
     void refreshRow(const QString &jid);
 
     QHash<QString, Contact> m_contacts;
@@ -147,6 +169,7 @@ private:
     QString m_filter;
     bool m_browsing = false;
     bool m_showOffline = false;
+    bool m_showArchived = false;
     bool m_whatsAppMode = false;
     int m_batchDepth = 0;
     bool m_batchDirty = false;

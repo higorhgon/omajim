@@ -94,8 +94,9 @@ signals:
                            qint64 durationMs, double speed, const QVariantList &waveform);
     void voiceAnalyzed(const QString &id, const QString &chat, int seconds,
                        const QVariantList &waveform);
-    // muted / archived: -1 = unchanged, 0 = false, 1 = true.
-    void chatFlagsChanged(const QString &chat, int muted, int archived);
+    // muted / archived: -1 = unchanged, 0 = false, 1 = true. pinned: -1 =
+    // unchanged, 0 = unpinned, else when it was pinned (seconds).
+    void chatFlagsChanged(const QString &chat, int muted, int archived, qint64 pinned);
     void pollVoteRawReceived(const QString &chat, const QString &pollId, const QString &voter,
                              const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
     void pollVoteDecrypted(const QString &chat, const QString &pollId, const QString &voter,

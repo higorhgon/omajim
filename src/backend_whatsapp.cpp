@@ -260,8 +260,14 @@ void Backend::handleWhatsAppHistoryBatch(const QVariantList &contacts, const QVa
                            c.value(QStringLiteral("is_group")).toBool(),
                            c.value(QStringLiteral("last_activity")).toLongLong(),
                            c.value(QStringLiteral("unread")).toInt());
-        if (c.contains(QStringLiteral("muted")))
-            handleWhatsAppChatFlags(jid, c.value(QStringLiteral("muted")).toBool() ? 1 : 0, -1);
+        const int muted = c.contains(QStringLiteral("muted"))
+            ? (c.value(QStringLiteral("muted")).toBool() ? 1 : 0) : -1;
+        // A history sync can be older than the app state's changes, which
+        // also bring the unarchiving and unpinning: from it, only the flags
+        // that are set.
+        const int archived = c.value(QStringLiteral("archived")).toBool() ? 1 : -1;
+        const qint64 pinnedAt = c.value(QStringLiteral("pinned")).toLongLong();
+        handleWhatsAppChatFlags(jid, muted, archived, pinnedAt > 0 ? pinnedAt : -1);
     }
     m_history.commitBatch();
     m_contacts.endBatch();
@@ -410,7 +416,9 @@ void Backend::handleWhatsAppChat(const QString &jid, const QString &name, bool i
     }
 }
 
-void Backend::handleWhatsAppChatFlags(const QString &chat, int muted, int archived) {
+void Backend::handleWhatsAppChatFlags(const QString &chat, int muted, int archived, qint64 pinned) {
+    if (muted < 0 && archived < 0 && pinned < 0)
+        return;
     QString bare = normalizedJid(chat);
     if (bare.isEmpty())
         return;
@@ -434,16 +442,25 @@ void Backend::handleWhatsAppChatFlags(const QString &chat, int muted, int archiv
     for (const QString &peer : peers) {
         if (!m_contacts.contains(peer) && peer != bare)
             continue;
+        // Known before its first line, to keep the flags until it comes.
+        if (archived >= 0 || pinned >= 0)
+            m_contacts.ensure(peer);
         if (muted >= 0) {
             const bool isMuted = (muted == 1);
             m_history.setMuted(peer, isMuted);
             m_contacts.setMuted(peer, isMuted);
         }
-        if (archived == 1) {
-            clearUnread(peer);
-            m_waUnreadIds.remove(peer);
-            m_history.setChatOpen(peer, false);
-            m_contacts.setOpen(peer, false);
+        // Archived, it stays out of the list of conversations, new
+        // messages or not, in the Archived list (when it has any line).
+        if (archived >= 0) {
+            m_history.setArchived(peer, archived == 1);
+            m_contacts.setArchived(peer, archived == 1);
+            if (archived == 1 && !m_contacts.isOpen(peer) && m_history.lastLine(peer).id != 0)
+                openConversation(peer);
+        }
+        if (pinned >= 0) {
+            m_history.setPinned(peer, pinned);
+            m_contacts.setPinned(peer, pinned);
         }
     }
 }
