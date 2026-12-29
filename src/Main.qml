@@ -293,7 +293,9 @@ ApplicationWindow {
     Shortcut { sequences: ["I", "A"]; enabled: win.viKeys; onActivated: chatPane.focusComposer() }
     Shortcut { sequence: "/"; enabled: win.viKeys && backend.currentChat !== ""; onActivated: chatPane.openSearch() }
     Shortcut { sequence: "O"; enabled: win.viKeys; onActivated: contactPane.focusSearch() }
-    Shortcut { sequence: "F"; enabled: win.viKeys; onActivated: hintLayer.start() }
+    // Over a popup too (the window's own shortcuts wait while one is open):
+    // then its buttons get the labels.
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: win.viKeys; onActivated: hintLayer.start() }
 
     // On the window's root, over the header too, so its buttons get labels.
     HintLayer {

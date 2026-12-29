@@ -2528,6 +2528,7 @@ Rectangle {
     // filmstrip bar, modeled after ZapFast.
     Popup {
         id: mediaViewer
+        objectName: "mediaViewer"
         property var items: []
         property int currentIndex: -1
         property real zoom: 1.0
@@ -2645,6 +2646,9 @@ Rectangle {
         width: parent ? parent.width : pane.width
         height: parent ? parent.height : pane.height
         modal: true
+        // The focus comes back here when the right-click menu over the
+        // picture closes; without it Esc would go to the window behind.
+        focus: true
         padding: 0
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: "transparent" }
@@ -2660,6 +2664,7 @@ Rectangle {
 
         contentItem: FocusScope {
             id: viewerScope
+            objectName: "mediaViewerContent"
             focus: true
             Keys.onEscapePressed: mediaViewer.close()
             Keys.onLeftPressed: mediaViewer.step(-1)
@@ -2771,6 +2776,7 @@ Rectangle {
                             onClicked: backend.openFile(mediaViewer.current.localPath)
                         }
                         IconButton {
+                            objectName: "mediaViewerClose"
                             iconName: "close"
                             description: qsTr("Close") + " (Esc)"
                             onClicked: mediaViewer.close()
@@ -2811,6 +2817,11 @@ Rectangle {
                             mediaViewer.panX = origPanX + dx
                             mediaViewer.panY = origPanY + dy
                         }
+                        // The dimmed backdrop around the picture closes it, as Esc.
+                        onClicked: mouse => {
+                            if (!dragged && !stageImage.covers(mapToItem(stageImage, mouse.x, mouse.y)))
+                                mediaViewer.close()
+                        }
                         onDoubleClicked: {
                             if (mediaViewer.current && !mediaViewer.current.isVideo) {
                                 if (mediaViewer.zoom > 1.05)
@@ -2839,26 +2850,31 @@ Rectangle {
                         smooth: true
                         mipmap: true
 
-                        // A right click on the picture itself (not the margins
-                        // the fit leaves) offers what the bar does, and an app
-                        // to open it with. Only once it's on disk.
+                        // Whether a point (in this item) is on the picture
+                        // itself, not in the margins the fit leaves.
+                        function covers(at) {
+                            const left = (width - paintedWidth) / 2
+                            const top = (height - paintedHeight) / 2
+                            return at.x >= left && at.x <= left + paintedWidth
+                                && at.y >= top && at.y <= top + paintedHeight
+                        }
+
+                        // A right click on the picture itself offers what the
+                        // bar does, and an app to open it with. Only once it's
+                        // on disk.
                         TapHandler {
                             acceptedButtons: Qt.RightButton
                             enabled: mediaViewer.current !== null && mediaViewer.current.localPath !== ""
                             onTapped: eventPoint => {
-                                const left = (stageImage.width - stageImage.paintedWidth) / 2
-                                const top = (stageImage.height - stageImage.paintedHeight) / 2
-                                const at = eventPoint.position
-                                if (at.x < left || at.x > left + stageImage.paintedWidth
-                                        || at.y < top || at.y > top + stageImage.paintedHeight)
-                                    return
-                                imageMenu.popup()
+                                if (stageImage.covers(eventPoint.position))
+                                    imageMenu.popup()
                             }
                         }
                     }
 
                     AppMenu {
                         id: imageMenu
+                        objectName: "mediaViewerMenu"
                         readonly property bool isImage: mediaViewer.current !== null && !mediaViewer.current.isVideo
                         AppMenuItem {
                             visible: imageMenu.isImage

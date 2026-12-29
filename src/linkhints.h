@@ -19,7 +19,8 @@ public:
     Q_INVOKABLE QStringList labels(int count) const;
     // What can be clicked and is on screen: buttons, fields, tap handlers
     // and mouse areas that show the pointing hand, as {item, x, y} with
-    // where its visible part starts in the window. Popups are left out.
+    // where its visible part starts in the window. With a modal popup open,
+    // only what's in the one on top; other popups are left out.
     Q_INVOKABLE QVariantList targets(QQuickWindow *window) const;
     // A field gets the cursor; anything else a left click in its middle.
     Q_INVOKABLE void click(QQuickItem *item) const;

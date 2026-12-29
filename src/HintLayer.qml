@@ -15,7 +15,8 @@ Item {
     property Item focusBefore: null
 
     anchors.fill: parent
-    z: 1000
+    // Over the popups too, for the hints on the one open.
+    z: Overlay.overlay ? Overlay.overlay.z + 1 : 1000
     visible: false
 
     function start() {

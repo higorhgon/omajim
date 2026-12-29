@@ -3438,6 +3438,187 @@ Item {
         QCOMPARE(alice->contacts()->filter(), QString());
     }
 
+    // The full-window viewer: Esc and a click on the backdrop close it, and
+    // f puts hints on its own buttons (the window's shortcuts are blocked
+    // while it is open).
+    void mediaViewerClosesAndTakesLinkHints() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        secrets.passwords.insert("alice@example.org", "secret");
+        {
+            QSettings settings(dir.filePath("config/omajim.conf"), QSettings::IniFormat);
+            settings.setValue("accounts/list", QStringList{"alice@example.org"});
+            settings.setValue("account/jid", "alice@example.org");
+            settings.setValue("hosts/alice@example.org", "127.0.0.1:1");
+            settings.setValue("account/status", "offline");
+        }
+        const QString picture = dir.filePath("foto.png");
+        QImage image(400, 200, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(picture));
+        {
+            History history;
+            QDir().mkpath(dir.filePath("data/accounts/alice@example.org"));
+            QVERIFY(history.open(dir.filePath("data/accounts/alice@example.org/history.sqlite")));
+            HistoryEntry entry;
+            entry.peer = "bob@example.org";
+            entry.kind = "file";
+            entry.body = "foto.png";
+            entry.state = "done";
+            entry.filePath = picture;
+            entry.stamp = QDateTime::currentDateTimeUtc();
+            history.add(entry);
+        }
+        Accounts accounts(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        accounts.start();
+
+        Theme theme({}, nullptr, {}, dir.filePath("config/omajim.conf"));
+        Translator translator;
+        LinkHints hints;
+        Composer composer;
+        EmojiCatalog emojis(dir.filePath("config/omajim.conf"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("accounts", &accounts);
+        engine.rootContext()->setContextProperty("backend", accounts.current());
+        engine.rootContext()->setContextProperty("linkHints", &hints);
+        engine.rootContext()->setContextProperty("composerFormat", &composer);
+        engine.rootContext()->setContextProperty("emojis", &emojis);
+
+        const QString srcDir = QFINDTESTDATA("../src");
+        QVERIFY(!srcDir.isEmpty());
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    id: win
+    width: 900; height: 700; visible: true
+    readonly property bool compact: false
+    readonly property bool typing: false
+    readonly property bool showShortcuts: false
+    function presenceLabel(p) { return p }
+    ChatPane { objectName: "chatPane"; anchors.fill: parent }
+    HintLayer { id: hintLayer; parent: win.contentItem.parent }
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; onActivated: hintLayer.start() }
+}
+)", QUrl::fromLocalFile(srcDir + QStringLiteral("/TestHost.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *viewer = root->findChild<QObject *>(QStringLiteral("mediaViewer"));
+        QVERIFY(viewer);
+        auto *layer = root->findChild<QQuickItem *>(QStringLiteral("hintLayer"));
+        QVERIFY(layer);
+
+        auto open = [&] {
+            QMetaObject::invokeMethod(viewer, "openSingleImage", Q_ARG(QVariant, QStringLiteral("Ana")),
+                                      Q_ARG(QVariant, QUrl::fromLocalFile(picture).toString()),
+                                      Q_ARG(QVariant, picture));
+            QTRY_VERIFY(viewer->property("opened").toBool());
+        };
+
+        open();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // As from the conversation: a click on the picture in its line.
+        accounts.current()->openChat("bob@example.org");
+        QQuickItem *thumbnail = nullptr;
+        const std::function<QQuickItem *(QQuickItem *)> findPicture = [&](QQuickItem *item) -> QQuickItem * {
+            if (item->inherits("QQuickImage") && item->isVisible() && item->width() > 40
+                && item->property("status").toInt() == 1
+                && item->property("source").toUrl().fileName() == QLatin1String("foto.png"))
+                return item;
+            for (QQuickItem *child : item->childItems()) {
+                if (QQuickItem *found = findPicture(child))
+                    return found;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY((thumbnail = findPicture(window->contentItem())));
+        // A click on a line's text leaves where a selection would start,
+        // and the conversation's own Esc waits to clear it.
+        QQuickItem *conversation = thumbnail;
+        while (conversation && conversation->metaObject()->indexOfMethod("startTextSelection(QVariant,QVariant)") < 0)
+            conversation = conversation->parentItem();
+        QVERIFY(conversation);
+        QMetaObject::invokeMethod(conversation, "startTextSelection", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          thumbnail->mapToScene(QPointF(thumbnail->width() / 2, thumbnail->height() / 2)).toPoint());
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // Esc still closes it once a button of its bar has the focus.
+        open();
+        auto *closeButton = root->findChild<QQuickItem *>(QStringLiteral("mediaViewerClose"));
+        QVERIFY(closeButton);
+        closeButton->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // Nor does the right-click menu, once gone, take Esc with it.
+        open();
+        const QPoint middle(window->width() / 2, window->height() / 2);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, middle);
+        QObject *imageMenu = root->findChild<QObject *>(QStringLiteral("mediaViewerMenu"));
+        QVERIFY(imageMenu);
+        QTRY_VERIFY(imageMenu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!imageMenu->property("visible").toBool());
+        QVERIFY(viewer->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // A click beside the picture closes it; one on the picture doesn't.
+        open();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(window->width() / 2, window->height() / 2));
+        QTest::qWait(50);
+        QVERIFY(viewer->property("visible").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(20, window->height() / 2));
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // f labels the viewer's own buttons, nothing under it, and Esc there
+        // leaves the hints but not the viewer.
+        open();
+        QTest::keyClick(window, Qt::Key_F);
+        QTRY_VERIFY(layer->isVisible());
+        const QVariantList targets = layer->property("targets").toList();
+        QVERIFY(!targets.isEmpty());
+        bool labelsClose = false;
+        for (const QVariant &target : targets) {
+            auto *item = qobject_cast<QQuickItem *>(target.toMap().value("item").value<QObject *>());
+            QVERIFY(item);
+            QQuickItem *up = item;
+            while (up && up->objectName() != QLatin1String("mediaViewerContent"))
+                up = up->parentItem();
+            QVERIFY2(up, qPrintable(item->objectName()));
+            labelsClose = labelsClose || item == closeButton;
+        }
+        QVERIFY(labelsClose);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!layer->isVisible());
+        QVERIFY(viewer->property("visible").toBool());
+
+        // Typing a label clicks there: the close button's closes the viewer.
+        QTest::keyClick(window, Qt::Key_F);
+        QTRY_VERIFY(layer->isVisible());
+        QString closeLabel;
+        for (const QVariant &target : layer->property("targets").toList()) {
+            if (target.toMap().value("item").value<QObject *>() == closeButton)
+                closeLabel = target.toMap().value("label").toString();
+        }
+        QVERIFY(!closeLabel.isEmpty());
+        for (const QChar letter : closeLabel)
+            QTest::keyClick(window, letter.toLatin1());
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+    }
+
 private:
     QObject m_taskContext;
 

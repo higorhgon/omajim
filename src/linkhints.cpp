@@ -56,6 +56,26 @@ void collect(QQuickItem *item, QQuickItem *root, QRectF clip, QVariantList &foun
         collect(child, root, clip, found);
 }
 
+// The modal popup on top, as its item, when one is open: what's under it
+// can't be clicked, so only it gets labels.
+QQuickItem *topModalPopup(QQuickItem *root)
+{
+    QQuickItem *top = nullptr;
+    for (QQuickItem *child : root->childItems()) {
+        if (!child->inherits("QQuickOverlay"))
+            continue;
+        // The overlay holds each open popup's item, the popup its parent,
+        // stacked by z and then in order.
+        for (QQuickItem *item : child->childItems()) {
+            const QObject *popup = item->parent();
+            if (item->isVisible() && popup && popup->inherits("QQuickPopup") && popup->property("modal").toBool()
+                && (!top || item->z() >= top->z()))
+                top = item;
+        }
+    }
+    return top;
+}
+
 }
 
 QStringList LinkHints::labels(int count) const
@@ -79,7 +99,8 @@ QVariantList LinkHints::targets(QQuickWindow *window) const
     if (!window)
         return found;
     QQuickItem *root = window->contentItem();
-    collect(root, root, QRectF(QPointF(0, 0), window->size()), found);
+    QQuickItem *popup = topModalPopup(root);
+    collect(popup ? popup : root, root, QRectF(QPointF(0, 0), window->size()), found);
     return found;
 }
 

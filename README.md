@@ -114,7 +114,8 @@ janela: seus contatos à esquerda e a conversa à direita.
   sistema) ou baixar; imagens aparecem inteiras, com essas ações sobre a
   imagem. Aberta em tela cheia, o clique direito sobre a imagem oferece
   copiar, salvar como e "Abrir com…", que pergunta o aplicativo (o seletor
-  do sistema no Linux e no Windows).
+  do sistema no Linux e no Windows). Esc ou um clique no fundo, fora da
+  imagem, fecha a tela cheia.
 - Para os contatos, o cliente se apresenta como Omajim (versão e
   capabilities, XEP-0092/0115).
 - A senha fica no chaveiro da sessão (Secret Service, via `secret-tool`),
@@ -203,7 +204,9 @@ um campo de texto, valem as teclas do vi:
 
 Com o `f`, cada coisa clicável na tela (botões, campos, contatos, arquivos,
 reações) ganha uma etiqueta de letras; digitar a etiqueta clica ali, ou põe
-o cursor no campo. Backspace apaga uma letra e Esc desiste.
+o cursor no campo. Backspace apaga uma letra e Esc desiste. Com uma janela
+por cima (a imagem em tela cheia, um diálogo, um menu), só o que está nela
+ganha etiqueta.
 
 ## Firewall para o envio direto
 
