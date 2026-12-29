@@ -215,6 +215,18 @@ void WhatsAppClient::setPresence(bool available) {
                  {QStringLiteral("available"), available}});
 }
 
+void WhatsAppClient::setChatArchived(const QString &chat, bool archived) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("set_archived")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("archived"), archived}});
+}
+
+void WhatsAppClient::setChatPinned(const QString &chat, bool pinned) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("set_pinned")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("pinned"), pinned}});
+}
+
 void WhatsAppClient::fetchGroupInfo(const QString &chat) {
     sendCommand({{QStringLiteral("cmd"), QStringLiteral("fetch_group_info")},
                  {QStringLiteral("chat"), chat}});
@@ -439,6 +451,11 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
         const qint64 pinned = obj.contains(QStringLiteral("pinned"))
             ? qMax<qint64>(0, obj.value(QStringLiteral("pinned")).toInteger()) : -1;
         emit chatFlagsChanged(obj.value(QStringLiteral("chat")).toString(), muted, archived, pinned);
+    } else if (ev == QLatin1String("chat_action_failed")) {
+        emit chatActionFailed(obj.value(QStringLiteral("chat")).toString(),
+                              obj.value(QStringLiteral("action")).toString(),
+                              obj.value(QStringLiteral("value")).toBool(),
+                              obj.value(QStringLiteral("error")).toString());
     } else if (ev == QLatin1String("poll_vote_raw")) {
         emit pollVoteRawReceived(obj.value(QStringLiteral("chat")).toString(),
                                  obj.value(QStringLiteral("poll_id")).toString(),

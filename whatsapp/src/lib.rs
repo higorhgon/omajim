@@ -125,6 +125,16 @@ enum Command {
     SetPresence {
         available: bool,
     },
+    // Archives or unarchives a conversation on every device.
+    SetArchived {
+        chat: String,
+        archived: bool,
+    },
+    // Pins or unpins a conversation on every device.
+    SetPinned {
+        chat: String,
+        pinned: bool,
+    },
     FetchGroupInfo {
         chat: String,
     },
@@ -444,6 +454,14 @@ enum OutEvent {
         seconds: u32,
         waveform: Vec<u8>,
     },
+    // Archiving or pinning from here didn't reach WhatsApp; action is
+    // "archive" or "pin", value what was asked.
+    ChatActionFailed {
+        chat: String,
+        action: String,
+        value: bool,
+        error: String,
+    },
     ChatFlags {
         chat: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -640,6 +658,10 @@ struct Worker {
     pn_to_lid: HashMap<String, String>,
     chat_to_target: HashMap<String, String>,
     target_to_chat: HashMap<String, String>,
+    // The address WhatsApp keys a conversation's app state by (its number
+    // or its LID), as last seen in a mute, archive or pin, or in the
+    // history sync, to archive and pin it from here under the same one.
+    action_jids: HashMap<String, String>,
     push_names: HashMap<String, String>,
     ephemeral: HashMap<String, u32>,
     read_self_ids: std::collections::HashSet<String>,
@@ -705,6 +727,7 @@ impl Worker {
             pn_to_lid,
             chat_to_target,
             target_to_chat,
+            action_jids: HashMap::new(),
             push_names: HashMap::new(),
             ephemeral: HashMap::new(),
             read_self_ids: std::collections::HashSet::new(),
@@ -747,6 +770,41 @@ impl Worker {
             return self.canonical(&jid);
         }
         raw.to_owned()
+    }
+
+    // Archives or pins (or undoes it) as the phone would, under the address
+    // WhatsApp keys the conversation by; a failure goes back to Omajim.
+    fn send_chat_action(&self, chat: String, action: &'static str, value: bool) {
+        let sink = self.sink.clone();
+        let fail = move |chat: String, error: String| {
+            sink.emit(&OutEvent::ChatActionFailed {
+                chat,
+                action: action.to_owned(),
+                value,
+                error,
+            });
+        };
+        let target = self.action_jids.get(&chat).cloned().unwrap_or_else(|| chat.clone());
+        let Some(client) = self.client.clone() else {
+            fail(chat, "Not connected".to_owned());
+            return;
+        };
+        let Ok(jid) = Jid::from_str(&target) else {
+            fail(chat, format!("Invalid address: {target}"));
+            return;
+        };
+        tokio::spawn(async move {
+            let actions = client.chat_actions();
+            let result = match (action, value) {
+                ("archive", true) => actions.archive_chat(&jid, None).await,
+                ("archive", false) => actions.unarchive_chat(&jid, None).await,
+                (_, true) => actions.pin_chat(&jid).await,
+                (_, false) => actions.unpin_chat(&jid).await,
+            };
+            if let Err(error) = result {
+                fail(chat, error.to_string());
+            }
+        });
     }
 
     fn learn_lid_user(&mut self, lid_user: &str, pn_user: &str) {
@@ -1435,6 +1493,12 @@ impl Worker {
                         let _ = presence.set_unavailable().await;
                     }
                 });
+            }
+            Command::SetArchived { chat, archived } => {
+                self.send_chat_action(chat, "archive", archived);
+            }
+            Command::SetPinned { chat, pinned } => {
+                self.send_chat_action(chat, "pin", pinned);
             }
             Command::FetchGroupInfo { chat } => {
                 let (Some(client), Ok(jid)) = (self.client.clone(), Jid::from_str(&chat)) else {
@@ -2501,6 +2565,8 @@ impl Worker {
                     self.learn_lid_user(&entry.lid, &entry.phone_number);
                 }
                 let chat = self.canonical(&update.jid);
+                self.action_jids
+                    .insert(chat.clone(), update.jid.to_non_ad().to_string());
                 if chat.ends_with("@newsletter") {
                     return;
                 }
@@ -2535,6 +2601,8 @@ impl Worker {
                     self.learn_lid_user(&entry.lid, &entry.phone_number);
                 }
                 let chat = self.canonical(&update.jid);
+                self.action_jids
+                    .insert(chat.clone(), update.jid.to_non_ad().to_string());
                 self.sink.emit(&OutEvent::ChatFlags {
                     chat,
                     muted: None,
@@ -2551,6 +2619,8 @@ impl Worker {
                     self.learn_lid_user(&entry.lid, &entry.phone_number);
                 }
                 let chat = self.canonical(&update.jid);
+                self.action_jids
+                    .insert(chat.clone(), update.jid.to_non_ad().to_string());
                 if chat.ends_with("@newsletter") {
                     return;
                 }
@@ -2853,6 +2923,9 @@ impl Worker {
                 continue;
             }
             let chat = self.canonical_str(raw_id);
+            self.action_jids
+                .entry(chat.clone())
+                .or_insert_with(|| raw_id.to_owned());
             if let Some(exp) = conv.ephemeral_expiration {
                 self.ephemeral.insert(chat.clone(), exp);
             }

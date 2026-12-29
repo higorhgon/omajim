@@ -69,6 +69,7 @@ void Backend::ensureWhatsAppClient() {
     connect(m_wa.get(), &WhatsAppClient::voiceStateChanged, this, &Backend::handleWhatsAppVoiceState);
     connect(m_wa.get(), &WhatsAppClient::voiceAnalyzed, this, &Backend::handleWhatsAppVoiceAnalyzed);
     connect(m_wa.get(), &WhatsAppClient::chatFlagsChanged, this, &Backend::handleWhatsAppChatFlags);
+    connect(m_wa.get(), &WhatsAppClient::chatActionFailed, this, &Backend::handleWhatsAppChatActionFailed);
     connect(m_wa.get(), &WhatsAppClient::pollVoteRawReceived, this, &Backend::handleWhatsAppPollVoteRaw);
     connect(m_wa.get(), &WhatsAppClient::pollVoteDecrypted, this, &Backend::handleWhatsAppPollVoteDecrypted);
     connect(m_wa.get(), &WhatsAppClient::pollVoted, this, &Backend::handleWhatsAppPollVoted);
@@ -462,6 +463,50 @@ void Backend::handleWhatsAppChatFlags(const QString &chat, int muted, int archiv
             m_history.setPinned(peer, pinned);
             m_contacts.setPinned(peer, pinned);
         }
+    }
+}
+
+void Backend::setChatArchived(const QString &jid, bool archived) {
+    const QString bare = normalizedJid(jid);
+    if (!isWhatsApp() || !m_wa || bare.isEmpty() || m_contacts.isArchived(bare) == archived)
+        return;
+    // As the phone does: an archived conversation isn't pinned.
+    if (archived && m_contacts.isPinned(bare)) {
+        m_wa->setChatPinned(bare, false);
+        handleWhatsAppChatFlags(bare, -1, -1, 0);
+    }
+    m_wa->setChatArchived(bare, archived);
+    handleWhatsAppChatFlags(bare, -1, archived ? 1 : 0, -1);
+}
+
+void Backend::setChatPinned(const QString &jid, bool pinned) {
+    const QString bare = normalizedJid(jid);
+    if (!isWhatsApp() || !m_wa || bare.isEmpty() || m_contacts.isPinned(bare) == pinned)
+        return;
+    if (pinned && m_contacts.pinnedCount() >= MaxPinnedChats) {
+        setError(tr("You can pin up to %1 conversations.").arg(MaxPinnedChats));
+        return;
+    }
+    // A pinned conversation is back among the others.
+    if (pinned && m_contacts.isArchived(bare)) {
+        m_wa->setChatArchived(bare, false);
+        handleWhatsAppChatFlags(bare, -1, 0, -1);
+    }
+    m_wa->setChatPinned(bare, pinned);
+    handleWhatsAppChatFlags(bare, -1, -1, pinned ? QDateTime::currentSecsSinceEpoch() : 0);
+}
+
+// What didn't reach WhatsApp goes back to how it was, with a word why.
+void Backend::handleWhatsAppChatActionFailed(const QString &chat, const QString &action, bool value,
+                                             const QString &error) {
+    if (action == QLatin1String("archive")) {
+        handleWhatsAppChatFlags(chat, -1, value ? 0 : 1, -1);
+        setError((value ? tr("Couldn't archive the conversation: %1") : tr("Couldn't unarchive the conversation: %1"))
+                     .arg(error));
+    } else {
+        handleWhatsAppChatFlags(chat, -1, -1, value ? 0 : QDateTime::currentSecsSinceEpoch());
+        setError((value ? tr("Couldn't pin the conversation: %1") : tr("Couldn't unpin the conversation: %1"))
+                     .arg(error));
     }
 }
 

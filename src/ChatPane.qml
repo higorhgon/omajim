@@ -2027,6 +2027,27 @@ Rectangle {
                                 contactInfoPane.refresh()
                             }
                         }
+                        // WhatsApp's pin and archive, sent to every device.
+                        ActionPill {
+                            visible: backend.protocol === "whatsapp" && !contactInfoPane.details.archived
+                            iconName: "pushpin"
+                            highlighted: !!contactInfoPane.details.pinned
+                            label: contactInfoPane.details.pinned ? qsTr("Unpin") : qsTr("Pin")
+                            onTriggered: {
+                                backend.setChatPinned(contactInfoPane.targetJid, !contactInfoPane.details.pinned)
+                                contactInfoPane.refresh()
+                            }
+                        }
+                        ActionPill {
+                            visible: backend.protocol === "whatsapp"
+                            iconName: "archive"
+                            highlighted: !!contactInfoPane.details.archived
+                            label: contactInfoPane.details.archived ? qsTr("Unarchive") : qsTr("Archive")
+                            onTriggered: {
+                                backend.setChatArchived(contactInfoPane.targetJid, !contactInfoPane.details.archived)
+                                contactInfoPane.refresh()
+                            }
+                        }
                     }
 
                     // Media, links and documents section.

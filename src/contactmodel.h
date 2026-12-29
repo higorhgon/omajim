@@ -132,6 +132,8 @@ public:
     void setArchived(const QString &jid, bool archived);
     bool isArchived(const QString &jid) const { return m_contacts.value(jid).archived; }
     void setPinned(const QString &jid, qint64 pinnedAt);
+    bool isPinned(const QString &jid) const { return m_contacts.value(jid).pinned > 0; }
+    int pinnedCount() const;
 
     bool contains(const QString &jid) const { return m_contacts.contains(jid); }
     Contact contact(const QString &jid) const { return m_contacts.value(jid); }

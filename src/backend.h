@@ -200,6 +200,11 @@ public:
     // Contact or group profile details (avatar, phone/JID, recent media, common groups).
     Q_INVOKABLE QVariantMap contactDetails(const QString &jid) const;
     Q_INVOKABLE void toggleMute(const QString &jid);
+    // WhatsApp: archives or pins a conversation (or undoes it) here and on
+    // every device. Archiving unpins; at most MaxPinnedChats are pinned.
+    Q_INVOKABLE void setChatArchived(const QString &jid, bool archived);
+    Q_INVOKABLE void setChatPinned(const QString &jid, bool pinned);
+    static constexpr int MaxPinnedChats = 3;
     Q_INVOKABLE QStringList dateFormats() const;
     // A date as the preferences show it, in the format given.
     Q_INVOKABLE QString dateExample(const QString &format) const;
@@ -547,6 +552,7 @@ private:
     void handleWhatsAppVoiceAnalyzed(const QString &id, const QString &chat, int seconds,
                                      const QVariantList &waveform);
     void handleWhatsAppChatFlags(const QString &chat, int muted, int archived, qint64 pinned = -1);
+    void handleWhatsAppChatActionFailed(const QString &chat, const QString &action, bool value, const QString &error);
     void handleWhatsAppPollVoteRaw(const QString &chat, const QString &pollId, const QString &voter,
                                    const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
     void handleWhatsAppPollVoteDecrypted(const QString &chat, const QString &pollId,

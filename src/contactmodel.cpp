@@ -72,6 +72,15 @@ int ContactModel::totalUnread() const {
     return total;
 }
 
+int ContactModel::pinnedCount() const {
+    int count = 0;
+    for (const Contact &contact : m_contacts) {
+        if (contact.pinned > 0)
+            ++count;
+    }
+    return count;
+}
+
 int ContactModel::archivedCount() const {
     int count = 0;
     for (const Contact &contact : m_contacts) {

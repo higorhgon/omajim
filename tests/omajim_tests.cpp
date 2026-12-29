@@ -2545,8 +2545,12 @@ private slots:
         QCOMPARE(model.totalUnread(), 1);
 
         // Pinned on top, the latest pin first, then the newest line.
+        QCOMPARE(model.pinnedCount(), 0);
         model.setPinned(ana, 100);
         model.setPinned(bia, 200);
+        QCOMPARE(model.pinnedCount(), 2);
+        QVERIFY(model.isPinned(bia));
+        QVERIFY(!model.isPinned(duda));
         QCOMPARE(model.jidAt(0), bia);
         QCOMPARE(model.jidAt(1), ana);
         QCOMPARE(model.jidAt(2), duda);

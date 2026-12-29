@@ -24,7 +24,9 @@ janela: seus contatos à esquerda e a conversa à direita.
   mensagem nova, e ficam em "Arquivadas", no alto da barra lateral, que
   mostra quantas têm algo não lido. Como no WhatsApp, as arquivadas não
   notificam nem contam no total de não lidas. Fixar, desafixar, arquivar e
-  desarquivar no celular aparece aqui.
+  desarquivar no celular aparece aqui, e daqui (clique direito na conversa,
+  ou nos botões das informações dela) vai para o celular e os outros
+  aparelhos. Como no WhatsApp, são no máximo 3 fixadas, e arquivar desafixa.
 - Apelido local (clique direito → "Definir apelido…"): um nome só neste
   computador, que aparece em todo lugar no lugar do nome do servidor, sem
   alterá-lo. Vazio volta ao nome do servidor.
