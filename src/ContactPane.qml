@@ -768,6 +768,7 @@ Rectangle {
                 required property string group
                 required property string draft
                 required property bool pinned
+                required property bool archived
                 // Left written in a conversation other than the open one.
                 readonly property bool showsDraft: !pane.searching && draft !== "" && !selected
                 function displayAddress(raw) {
@@ -1116,6 +1117,11 @@ Rectangle {
         property string targetRosterName: ""
         property bool targetIsRoom: false
         property bool targetSelected: false
+        property bool targetPinned: false
+        property bool targetArchived: false
+        // Pinning and archiving are WhatsApp's, for its conversations.
+        readonly property bool whatsAppChat: backend.protocol === "whatsapp" && !pane.searching
+                                             && !backend.contacts.browsing
 
         function openFor(rowItem) {
             targetJid = rowItem.jid
@@ -1124,12 +1130,26 @@ Rectangle {
             targetRosterName = rowItem.rosterName
             targetIsRoom = rowItem.isRoom
             targetSelected = rowItem.selected
+            targetPinned = rowItem.pinned
+            targetArchived = rowItem.archived
             popup()
         }
 
         AppMenuItem {
             text: qsTr("Set a nickname…")
             onTriggered: pane.aliasRequested(contactMenu.targetJid, contactMenu.targetAlias, contactMenu.targetRosterName)
+        }
+        AppMenuItem {
+            visible: contactMenu.whatsAppChat && !contactMenu.targetArchived
+            height: visible ? implicitHeight : 0
+            text: contactMenu.targetPinned ? qsTr("Unpin") : qsTr("Pin")
+            onTriggered: backend.setChatPinned(contactMenu.targetJid, !contactMenu.targetPinned)
+        }
+        AppMenuItem {
+            visible: contactMenu.whatsAppChat
+            height: visible ? implicitHeight : 0
+            text: contactMenu.targetArchived ? qsTr("Unarchive") : qsTr("Archive")
+            onTriggered: backend.setChatArchived(contactMenu.targetJid, !contactMenu.targetArchived)
         }
         // No moving people between groups: here they're the
         // company's departments, set on the server.

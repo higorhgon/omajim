@@ -45,6 +45,9 @@ public:
     void analyzeVoice(const QString &id, const QString &chat, const QString &path);
     void fetchAvatar(const QString &jid, const QString &destPath);
     void setPresence(bool available);
+    // Archives or pins a conversation (or undoes it) on every device.
+    void setChatArchived(const QString &chat, bool archived);
+    void setChatPinned(const QString &chat, bool pinned);
     void fetchGroupInfo(const QString &chat);
     void startChat(const QString &phone);
     void votePoll(const QString &chat, const QString &pollId, const QString &creator,
@@ -97,6 +100,9 @@ signals:
     // muted / archived: -1 = unchanged, 0 = false, 1 = true. pinned: -1 =
     // unchanged, 0 = unpinned, else when it was pinned (seconds).
     void chatFlagsChanged(const QString &chat, int muted, int archived, qint64 pinned);
+    // setChatArchived / setChatPinned didn't reach WhatsApp; action is
+    // "archive" or "pin", value what was asked.
+    void chatActionFailed(const QString &chat, const QString &action, bool value, const QString &error);
     void pollVoteRawReceived(const QString &chat, const QString &pollId, const QString &voter,
                              const QString &encPayloadB64, const QString &encIvB64, qint64 stamp);
     void pollVoteDecrypted(const QString &chat, const QString &pollId, const QString &voter,

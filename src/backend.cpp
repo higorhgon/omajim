@@ -5175,6 +5175,8 @@ QVariantMap Backend::contactDetails(const QString &jid) const {
     out.insert(QStringLiteral("avatarPath"), avPath);
     out.insert(QStringLiteral("isRoom"), isRoom);
     out.insert(QStringLiteral("muted"), c.muted);
+    out.insert(QStringLiteral("archived"), c.archived);
+    out.insert(QStringLiteral("pinned"), c.pinned > 0);
     out.insert(QStringLiteral("presence"), c.presence);
     out.insert(QStringLiteral("statusText"), c.statusText);
 
