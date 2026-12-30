@@ -78,6 +78,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool notifications READ notifications WRITE setNotifications NOTIFY notificationsChanged)
     Q_PROPERTY(bool soundOnMessage READ soundOnMessage WRITE setSoundOnMessage NOTIFY soundOnMessageChanged)
     Q_PROPERTY(bool openOnMessage READ openOnMessage WRITE setOpenOnMessage NOTIFY openOnMessageChanged)
+    Q_PROPERTY(bool notifyReactions READ notifyReactions WRITE setNotifyReactions NOTIFY notifyReactionsChanged)
     Q_PROPERTY(bool textSmileys READ textSmileys WRITE setTextSmileys NOTIFY textSmileysChanged)
     // A card with the title and picture of the page a message links to.
     Q_PROPERTY(bool linkPreviews READ linkPreviews WRITE setLinkPreviews NOTIFY linkPreviewsChanged)
@@ -179,6 +180,8 @@ public:
     void setSoundOnMessage(bool on);
     bool openOnMessage() const;
     void setOpenOnMessage(bool on);
+    bool notifyReactions() const;
+    void setNotifyReactions(bool on);
     bool textSmileys() const;
     void setTextSmileys(bool on);
     bool linkPreviews() const;
@@ -501,6 +504,7 @@ signals:
     void notificationsChanged();
     void soundOnMessageChanged();
     void openOnMessageChanged();
+    void notifyReactionsChanged();
     void textSmileysChanged();
     void linkPreviewsChanged();
     void autoDownloadChanged();
@@ -546,7 +550,7 @@ private:
     void handleWhatsAppMessageEdited(const QString &chat, const QString &id, const QString &body);
     void handleWhatsAppMessageRevoked(const QString &chat, const QString &id);
     void handleWhatsAppReaction(const QString &chat, const QString &messageId,
-                                const QString &sender, const QString &emoji);
+                                const QString &sender, const QString &emoji, bool outgoing, bool live);
     void handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
                                const QString &kind, qint64 until);
     void handleWhatsAppTyping(const QString &chat, const QString &sender, bool composing);
@@ -710,7 +714,12 @@ private:
     // After a line is gone or changed: the chat's preview in the list.
     void refreshActivity(const QString &peer);
     QString ownReactionKey(const QString &peer) const;
-    void applyReaction(const QString &peer, const QString &sender, const QXmppMessageReaction &reaction);
+    void applyReaction(const QString &peer, const QString &sender, const QXmppMessageReaction &reaction,
+                       bool live = false);
+    // Someone reacting to one of our lines, as it happens: a notification,
+    // as for a message, unless the chat is on screen, quiet or Busy.
+    void notifyReaction(const QString &peer, const QString &messageId, const QString &who,
+                        const QStringList &before, const QStringList &after);
     void quoteReply(QXmppMessage &message, HistoryEntry &entry);
     void attachSmileys(QXmppMessage &message, HistoryEntry &entry, const QString &xhtml = {}) const;
     void sendTracked(QXmppMessage &&message, qint64 id);

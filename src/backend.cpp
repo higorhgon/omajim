@@ -914,6 +914,17 @@ void Backend::setOpenOnMessage(bool on) {
     emit openOnMessageChanged();
 }
 
+bool Backend::notifyReactions() const {
+    return m_settings.value("ui/notifyReactions", true).toBool();
+}
+
+void Backend::setNotifyReactions(bool on) {
+    if (on == notifyReactions())
+        return;
+    m_settings.setValue("ui/notifyReactions", on);
+    emit notifyReactionsChanged();
+}
+
 QString Backend::closeAction() const {
     return m_settings.value("ui/closeAction", "tray").toString();
 }
@@ -2138,7 +2149,7 @@ bool Backend::ingest(const QXmppMessage &message, Delivery delivery) {
         handleChatState(from, message.state());
     if (const auto reaction = message.reaction()) {
         const QString peer = from == m_jid ? QXmppUtils::jidToBareJid(message.to()).toLower() : from;
-        applyReaction(peer, from, *reaction);
+        applyReaction(peer, from, *reaction, delivery == Delivery::Live);
         return true;
     }
     // Taken back by whoever wrote it (XEP-0424): theirs, or ours from
@@ -3379,7 +3390,7 @@ void Backend::refreshRoom(const QString &jid) {
 
 void Backend::ingestRoomMessage(const QString &roomJid, const QXmppMessage &message, Delivery delivery) {
     if (const auto reaction = message.reaction()) {
-        applyReaction(roomJid, QXmppUtils::jidToResource(message.from()), *reaction);
+        applyReaction(roomJid, QXmppUtils::jidToResource(message.from()), *reaction, delivery == Delivery::Live);
         return;
     }
     // Taken back: by its writer here, by a moderator in messageRetracted.
@@ -5092,17 +5103,55 @@ void Backend::decorate(const HistoryEntry &entry) {
     m_messages.setReactions(entry.id, list);
 }
 
-void Backend::applyReaction(const QString &peer, const QString &sender, const QXmppMessageReaction &reaction) {
+void Backend::applyReaction(const QString &peer, const QString &sender, const QXmppMessageReaction &reaction,
+                            bool live) {
     QStringList emojis;
     for (const QString &emoji : reaction.emojis())
         if (!emoji.trimmed().isEmpty() && !emojis.contains(emoji))
             emojis << emoji;
+    QStringList before;
+    if (live) {
+        for (const Reaction &had : m_history.reactions(peer, reaction.messageId()))
+            if (had.sender == sender)
+                before = had.emojis;
+    }
     m_history.setReaction(peer, reaction.messageId(), sender, emojis);
+    // Ours from another device, or our own nickname in a room, aren't news.
+    const bool ours = m_rooms.contains(peer) ? sender == roomNickname(peer) : sender == m_jid;
+    if (live && !ours)
+        notifyReaction(peer, reaction.messageId(),
+                       m_rooms.contains(peer) ? sender : m_contacts.nameOf(peer), before, emojis);
     if (peer != m_currentChat)
         return;
     const int row = m_messages.rowOfMessage(reaction.messageId());
     if (row >= 0)
         decorate(m_messages.entries().at(row));
+}
+
+void Backend::notifyReaction(const QString &peer, const QString &messageId, const QString &who,
+                             const QStringList &before, const QStringList &after) {
+    QStringList added;
+    for (const QString &emoji : after)
+        if (!before.contains(emoji))
+            added << emoji;
+    if (added.isEmpty() || !notifyReactions() || !notifications() || m_status == "dnd")
+        return;
+    if (peer == m_currentChat && m_windowActive)
+        return;
+    if (m_contacts.isMuted(peer) || m_contacts.isArchived(peer))
+        return;
+    // Only to our lines: in a room, others' reactions to others are theirs.
+    const HistoryEntry line = m_history.findByAnyId(peer, messageId);
+    if (line.id == 0 || !line.outgoing)
+        return;
+    const QString name = m_contacts.nameOf(peer);
+    const QString title = m_rooms.contains(peer) ? tr("%1 in %2").arg(who, name) : name;
+    QString text = entrySummary(line).simplified();
+    if (text.size() > 80)
+        text = text.left(79).trimmed() + QStringLiteral("…");
+    if (m_notifier)
+        notify(peer, title, tr("Reacted %1 to “%2”").arg(added.join(QString()), text));
+    emit messageAlerted(soundOnMessage());
 }
 
 void Backend::quoteReply(QXmppMessage &message, HistoryEntry &entry) {

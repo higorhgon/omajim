@@ -1086,7 +1086,7 @@ void Backend::handleWhatsAppMessageRevoked(const QString &chat, const QString &i
 }
 
 void Backend::handleWhatsAppReaction(const QString &chat, const QString &messageId,
-                                     const QString &sender, const QString &emoji) {
+                                     const QString &sender, const QString &emoji, bool outgoing, bool live) {
     const QString bare = normalizedJid(chat);
     const QString from = normalizedJid(sender);
     if (bare.isEmpty() || messageId.isEmpty())
@@ -1094,7 +1094,16 @@ void Backend::handleWhatsAppReaction(const QString &chat, const QString &message
     QStringList emojis;
     if (!emoji.isEmpty())
         emojis << emoji;
+    QStringList before;
+    if (live && !outgoing) {
+        for (const Reaction &had : m_history.reactions(bare, messageId))
+            if (had.sender == from)
+                before = had.emojis;
+    }
     m_history.setReaction(bare, messageId, from, emojis);
+    if (live && !outgoing)
+        notifyReaction(bare, messageId, m_rooms.contains(bare) ? senderDisplayName(from) : m_contacts.nameOf(bare),
+                       before, emojis);
     if (bare == m_currentChat) {
         const HistoryEntry entry = m_history.findByAnyId(bare, messageId);
         if (entry.id != 0)

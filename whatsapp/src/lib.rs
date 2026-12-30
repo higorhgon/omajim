@@ -392,6 +392,9 @@ enum OutEvent {
         message_id: String,
         sender: String,
         emoji: String,
+        // Ours, from another device; and one that just came, not history.
+        outgoing: bool,
+        live: bool,
     },
     Receipt {
         chat: String,
@@ -3268,6 +3271,8 @@ impl Worker {
                     message_id: target_id.to_owned(),
                     sender: sender.to_owned(),
                     emoji,
+                    outgoing,
+                    live: !history,
                 });
             }
             return;

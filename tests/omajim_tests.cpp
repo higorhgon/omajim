@@ -700,6 +700,56 @@ private slots:
         QCOMPARE(unread(), 1);
     }
 
+    void reactionsToOurMessagesAlert() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        QVERIFY(backend.notifyReactions());
+        const QString bob = "bob@example.org";
+        auto chat = [&](const QString &from, const QString &to, const QString &id, const QString &body) {
+            QXmppMessage message(from, to, body);
+            message.setType(QXmppMessage::Chat);
+            message.setId(id);
+            return message;
+        };
+        emit backend.client()->messageReceived(chat("alice@example.org/phone", bob, "a1", "nosso"));
+        emit backend.client()->messageReceived(chat(bob + "/phone", "alice@example.org", "b1", "deles"));
+        QSignalSpy alerts(&backend, &Backend::messageAlerted);
+        auto react = [&](const QString &from, const QString &to, const QString &id, const QStringList &emojis) {
+            QXmppMessage message = chat(from, to, "x" + QString::number(alerts.count()) + id, {});
+            QXmppMessageReaction reaction;
+            reaction.setMessageId(id);
+            reaction.setEmojis(emojis);
+            message.setReaction(reaction);
+            emit backend.client()->messageReceived(message);
+        };
+
+        // Theirs to ours: an alert.
+        react(bob + "/phone", "alice@example.org", "a1", {"👍"});
+        QCOMPARE(alerts.count(), 1);
+        // The same again, or one taken away: nothing new.
+        react(bob + "/phone", "alice@example.org", "a1", {"👍"});
+        react(bob + "/phone", "alice@example.org", "a1", {});
+        QCOMPARE(alerts.count(), 1);
+        // To their own line, or ours from another device: nothing.
+        react(bob + "/phone", "alice@example.org", "b1", {"❤️"});
+        react("alice@example.org/phone", bob, "b1", {"😂"});
+        QCOMPARE(alerts.count(), 1);
+        // A muted chat stays quiet; so does the one on screen.
+        backend.toggleMute(bob);
+        react(bob + "/phone", "alice@example.org", "a1", {"🎉"});
+        QCOMPARE(alerts.count(), 1);
+        backend.toggleMute(bob);
+        backend.setNotifyReactions(false);
+        react(bob + "/phone", "alice@example.org", "a1", {"🔥"});
+        QCOMPARE(alerts.count(), 1);
+        backend.setNotifyReactions(true);
+        react(bob + "/phone", "alice@example.org", "a1", {"🙏"});
+        QCOMPARE(alerts.count(), 2);
+    }
+
     void typingShowsForTheOpenChat() {
         QTemporaryDir dir;
         FakeSecretStore secrets;
