@@ -529,6 +529,20 @@ Rectangle {
                         }
                     }
                     IconButton {
+                        visible: pane.selectedCount > 1 || pane.pickedLine !== null
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        iconName: "trash"
+                        description: qsTr("Delete")
+                        onClicked: {
+                            const ids = pane.selectedCount > 1 ? backend.selectedMessageIds()
+                                      : pane.pickedLine ? [pane.pickedLine.messageId] : []
+                            pane.clearPickedLine()
+                            if (ids.length > 0)
+                                deleteDialog.ask(ids)
+                        }
+                    }
+                    IconButton {
                         visible: pane.selectedCount <= 1 && pane.pickedLine !== null && (pane.pickedLine.link || "") !== ""
                         implicitWidth: 42
                         implicitHeight: 42
@@ -849,6 +863,11 @@ Rectangle {
                     return
                 pane.setComposerText(text)
                 composer.forceActiveFocus()
+            }
+
+            // The line menu's "Delete…": how is the dialog's to ask.
+            function askDelete(ids) {
+                deleteDialog.ask(ids)
             }
 
             // A reaction from the emoji picker, opened over a line's bubble.
@@ -1343,6 +1362,12 @@ Rectangle {
                 implicitHeight: 32
                 text: qsTr("Forward")
                 onClicked: forwardDialog.open()
+            }
+            AppButton {
+                flat: true
+                implicitHeight: 32
+                text: qsTr("Delete")
+                onClicked: deleteDialog.ask(backend.selectedMessageIds())
             }
             AppButton {
                 primary: true
@@ -2219,6 +2244,52 @@ Rectangle {
 
     NewSmileyDialog {
         id: newSmileyDialog
+    }
+
+    // Deleting lines, as WhatsApp asks: from this computer only, or, for
+    // ours (or anyone's, for a room's moderator), for everyone.
+    AppDialog {
+        id: deleteDialog
+        objectName: "deleteDialog"
+        property var ids: []
+        property var options: ({})
+
+        function ask(lines) {
+            ids = lines
+            options = backend.deleteOptions(lines)
+            everyoneBox.checked = false
+            deleteReason.text = ""
+            open()
+        }
+
+        title: ids.length === 1 ? qsTr("Delete this message?") : qsTr("Delete %n messages?", "", ids.length)
+        subtitle: !everyoneBox.checked
+                  ? qsTr("Only from this computer's history; the others still have it.")
+                  : options.moderate
+                  ? qsTr("Removed from the room for everyone, who see that a moderator removed it.")
+                  : qsTr("Deleted for everyone in the conversation, who see that a message was deleted.")
+        acceptText: qsTr("Delete")
+        onAccepted: {
+            backend.deleteMessages(ids, everyoneBox.checked, deleteReason.text)
+            backend.messages.clearSelection()
+        }
+
+        AppCheckBox {
+            id: everyoneBox
+            objectName: "deleteForEveryone"
+            Layout.leftMargin: -6
+            Layout.fillWidth: true
+            visible: !!deleteDialog.options.everyone
+            text: deleteDialog.options.moderate ? qsTr("Remove for everyone, as moderator")
+                                                : qsTr("Delete for everyone")
+        }
+        AppTextField {
+            id: deleteReason
+            Layout.fillWidth: true
+            visible: everyoneBox.checked && !!deleteDialog.options.moderate
+            placeholderText: qsTr("Reason (optional, everyone sees it)")
+            onAccepted: deleteDialog.accept()
+        }
     }
 
     // Where to forward the picked messages, as ZapFast asks: the recent

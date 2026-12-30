@@ -27,6 +27,9 @@ public:
                   const QString &replyId = {}, const QString &replySender = {},
                   const QString &replyBody = {});
     void editText(const QString &chat, const QString &messageId, const QString &text);
+    // Deletes one of ours for everyone; comes back as messageRevoked, or a
+    // chatActionFailed of "revoke".
+    void revokeMessage(const QString &chat, const QString &messageId);
     void sendReaction(const QString &chat, const QString &messageId, bool fromMe,
                       const QString &sender, const QString &emoji);
     void sendFile(const QString &clientId, const QString &chat, const QString &path,

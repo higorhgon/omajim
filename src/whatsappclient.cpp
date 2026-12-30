@@ -92,6 +92,12 @@ void WhatsAppClient::sendText(const QString &clientId, const QString &chat, cons
     sendCommand(cmd);
 }
 
+void WhatsAppClient::revokeMessage(const QString &chat, const QString &messageId) {
+    sendCommand({{QStringLiteral("cmd"), QStringLiteral("revoke_message")},
+                 {QStringLiteral("chat"), chat},
+                 {QStringLiteral("message_id"), messageId}});
+}
+
 void WhatsAppClient::editText(const QString &chat, const QString &messageId, const QString &text) {
     sendCommand({{QStringLiteral("cmd"), QStringLiteral("edit_text")},
                  {QStringLiteral("chat"), chat},

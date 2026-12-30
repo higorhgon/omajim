@@ -683,5 +683,25 @@
   "Couldn't unarchive the conversation: %1": "Não foi possível desarquivar a conversa: %1",
   "Couldn't pin the conversation: %1": "Não foi possível fixar a conversa: %1",
   "Couldn't unpin the conversation: %1": "Não foi possível desafixar a conversa: %1",
-  "Show previews of links (from contacts and rooms only)": "Mostrar prévias dos links (só de contatos e salas)"
+  "Show previews of links (from contacts and rooms only)": "Mostrar prévias dos links (só de contatos e salas)",
+  "Delete…": "Apagar…",
+  "Delete": "Apagar",
+  "Delete this message?": "Apagar esta mensagem?",
+  "Delete %n messages?": {
+    "many": "Apagar %n de mensagens?",
+    "one": "Apagar %n mensagem?",
+    "other": "Apagar %n mensagens?"
+  },
+  "Only from this computer's history; the others still have it.": "Só do histórico deste computador; os outros continuam com ela.",
+  "Removed from the room for everyone, who see that a moderator removed it.": "Removida da sala para todos, que veem que um moderador a removeu.",
+  "Deleted for everyone in the conversation, who see that a message was deleted.": "Apagada para todos na conversa, que veem que uma mensagem foi apagada.",
+  "Remove for everyone, as moderator": "Remover para todos, como moderador",
+  "Delete for everyone": "Apagar para todos",
+  "Reason (optional, everyone sees it)": "Motivo (opcional, todos veem)",
+  "Removed by a moderator": "Removida por um moderador",
+  "Removed by a moderator: %1": "Removida por um moderador: %1",
+  "The message to %1 wasn't deleted for everyone: %2": "A mensagem para %1 não foi apagada para todos: %2",
+  "The message wasn't removed: %1": "A mensagem não foi removida: %1",
+  "You're offline, so the message wasn't deleted for everyone.": "Você está offline, então a mensagem não foi apagada para todos.",
+  "Couldn't delete the message for everyone: %1": "Não foi possível apagar a mensagem para todos: %1"
 }

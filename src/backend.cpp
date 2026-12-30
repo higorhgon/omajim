@@ -55,6 +55,7 @@
 #include <QXmppFallback.h>
 #include <QXmppMessage.h>
 #include <QXmppMessageReaction.h>
+#include <QXmppMessageRetraction.h>
 #include <QXmppMessageReceiptManager.h>
 #include <QXmppMucData.h>
 #include <QXmppMucManagerV2.h>
@@ -418,6 +419,19 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     connect(m_muc, &QXmppMucManagerV2::messageReceived, this, [this](const QString &room, const QXmppMessage &message) {
         ingestRoomMessage(room.toLower(), message, Delivery::Live);
     });
+    // A moderator's removal, checked by QXmpp to come from the room; one's
+    // own retraction comes with its sender, in ingestRoomMessage().
+    connect(m_muc, &QXmppMucManagerV2::messageRetracted, this,
+            [this](const QString &room, const QXmppMessageRetraction &retraction) {
+                if (!retraction.moderation())
+                    return;
+                const QString jid = room.toLower();
+                const HistoryEntry entry = m_history.findByAnyId(jid, retraction.retractedId());
+                if (entry.id == 0)
+                    return;
+                markRevoked(entry, true, retraction.moderation()->reason());
+                refreshActivity(jid);
+            });
     connect(m_muc, &QXmppMucManagerV2::roomHistoryReceived, this,
             [this](const QString &room, const QList<QXmppMessage> &messages) {
                 for (const QXmppMessage &message : messages)
@@ -2127,6 +2141,15 @@ bool Backend::ingest(const QXmppMessage &message, Delivery delivery) {
         applyReaction(peer, from, *reaction);
         return true;
     }
+    // Taken back by whoever wrote it (XEP-0424): theirs, or ours from
+    // another of our devices. The body is a fallback for other apps.
+    if (const auto retraction = message.retraction()) {
+        const bool ours = from == m_jid;
+        const QString peer = ours ? QXmppUtils::jidToBareJid(message.to()).toLower() : from;
+        if (!retraction->moderation() && !m_rooms.contains(peer))
+            applyRetraction(peer, retraction->retractedId(), ours, {});
+        return true;
+    }
     // The other side got (XEP-0333's "received") or read one of ours, and
     // with it every one before. Ours from another device say nothing of them.
     if (message.marker() != QXmppMessage::NoMarker && from != m_jid && !message.markedId().isEmpty()) {
@@ -3359,6 +3382,15 @@ void Backend::ingestRoomMessage(const QString &roomJid, const QXmppMessage &mess
         applyReaction(roomJid, QXmppUtils::jidToResource(message.from()), *reaction);
         return;
     }
+    // Taken back: by its writer here, by a moderator in messageRetracted.
+    // Its body is only a fallback for apps that don't know retractions.
+    if (const auto retraction = message.retraction()) {
+        if (!retraction->moderation()) {
+            const QString nick = QXmppUtils::jidToResource(message.from());
+            applyRetraction(roomJid, retraction->retractedId(), !nick.isEmpty() && nick == roomNickname(roomJid), nick);
+        }
+        return;
+    }
     // A message without a body is a subject change or a state; the header
     // shows the subject.
     if (message.body().isEmpty()) {
@@ -3388,8 +3420,18 @@ void Backend::ingestRoomMessage(const QString &roomJid, const QXmppMessage &mess
     entry.stamp = message.stamp().isValid() ? message.stamp().toUTC() : QDateTime::currentDateTimeUtc();
     if (!message.replaceId().isEmpty() && applyCorrection(entry, message.replaceId()))
         return;
-    if (m_history.contains(roomJid, entry.xmppId, entry.archiveId, entry.body))
+    if (m_history.contains(roomJid, entry.xmppId, entry.archiveId, entry.body)) {
+        // Ours, back from the room with the id it gave it.
+        if (entry.outgoing && !entry.archiveId.isEmpty()) {
+            m_history.rememberArchiveId(roomJid, entry.xmppId, entry.archiveId);
+            if (roomJid == m_currentChat) {
+                const int row = m_messages.rowOfMessage(entry.xmppId);
+                if (row >= 0)
+                    m_messages.setArchiveId(m_messages.entries().at(row).id, entry.archiveId);
+            }
+        }
         return;
+    }
     if (addEntry(entry, delivery) > 0)
         fetchSmileys(entry, message.from());
 }
@@ -5098,6 +5140,196 @@ QString Backend::replyingTo() const {
                        : !original.sender.isEmpty() ? original.sender : m_contacts.nameOf(original.peer);
     const QString text = original.kind == "file" ? tr("File: %1").arg(original.body) : original.body.simplified();
     return name.isEmpty() ? text : QStringLiteral("%1: %2").arg(name, text);
+}
+
+// WhatsApp lets one delete for everyone for about two and a half days.
+static const qint64 WhatsAppRevokeSeconds = 60 * 60 * 60;
+static const QString RevokedCard = QStringLiteral("wa-card:{\"type\":\"revoked\"");
+
+static bool isRevokedLine(const HistoryEntry &entry) {
+    return entry.url.startsWith(RevokedCard);
+}
+
+bool Backend::canRetract(const HistoryEntry &entry) const {
+    if (entry.id == 0 || !entry.outgoing || isRevokedLine(entry))
+        return false;
+    if (isWhatsApp())
+        return !entry.xmppId.isEmpty()
+            && entry.stamp.secsTo(QDateTime::currentDateTimeUtc()) <= WhatsAppRevokeSeconds;
+    if (entry.xmppId.isEmpty() && entry.archiveId.isEmpty())
+        return false;
+    if (m_rooms.contains(entry.peer)) {
+        const auto room = m_muc->findRoom(entry.peer);
+        return room && room->joined().value();
+    }
+    return true;
+}
+
+bool Backend::canModerate(const HistoryEntry &entry) const {
+    if (isWhatsApp() || entry.id == 0 || entry.outgoing || isRevokedLine(entry) || entry.archiveId.isEmpty()
+        || !m_rooms.contains(entry.peer))
+        return false;
+    const auto room = m_muc->findRoom(entry.peer);
+    return room && room->joined().value() && room->canModerateMessages().value();
+}
+
+QVariantMap Backend::deleteOptions(const QVariantList &ids) const {
+    bool everyone = !ids.isEmpty();
+    bool moderate = false;
+    for (const QVariant &id : ids) {
+        const HistoryEntry entry = m_messages.entry(id.toLongLong());
+        if (canRetract(entry))
+            continue;
+        if (canModerate(entry))
+            moderate = true;
+        else
+            everyone = false;
+    }
+    return {{"everyone", everyone}, {"moderate", everyone && moderate}};
+}
+
+QVariantList Backend::selectedMessageIds() const {
+    QVariantList ids;
+    for (const HistoryEntry &entry : m_messages.selectedEntries())
+        ids << entry.id;
+    return ids;
+}
+
+void Backend::deleteMessages(const QVariantList &ids, bool everyone, const QString &reason) {
+    if (everyone && !deleteOptions(ids).value("everyone").toBool())
+        return;
+    if (everyone && !isWhatsApp() && !m_client->isAuthenticated()) {
+        setError(tr("You're offline, so the message wasn't deleted for everyone."));
+        return;
+    }
+    if (everyone && isWhatsApp() && (!m_wa || m_waState != QLatin1String("connected"))) {
+        setError(tr("You're offline, so the message wasn't deleted for everyone."));
+        return;
+    }
+    QSet<QString> peers;
+    for (const QVariant &id : ids) {
+        const HistoryEntry entry = m_messages.entry(id.toLongLong());
+        if (entry.id == 0)
+            continue;
+        if (m_replyId == entry.id)
+            cancelReply();
+        if (m_editing.id == entry.id)
+            cancelEditing();
+        if (!everyone)
+            removeLocally(entry);
+        else if (canRetract(entry))
+            retract(entry);
+        else
+            moderate(entry, reason);
+        peers.insert(entry.peer);
+    }
+    for (const QString &peer : std::as_const(peers))
+        refreshActivity(peer);
+}
+
+void Backend::retract(const HistoryEntry &entry) {
+    if (isWhatsApp()) {
+        // Shown as deleted once WhatsApp takes it, as from another device.
+        m_wa->revokeMessage(entry.peer, entry.xmppId);
+        return;
+    }
+    const bool room = m_rooms.contains(entry.peer);
+    // In a room, the room's id for it; between two, ours.
+    const QString id = room && !entry.archiveId.isEmpty() ? entry.archiveId : entry.xmppId;
+    // No fallback body: an app without retractions would show it as a new
+    // line, which says less than leaving the message as it was. Kept in
+    // the archive (MAM) by the hint, for our other devices and later.
+    QXmppMessage message({}, entry.peer);
+    message.setRetraction(QXmppMessageRetraction(id));
+    message.addHint(QXmppMessage::Store);
+    const QString name = m_contacts.nameOf(entry.peer);
+    auto report = [this, name](const QString &error) {
+        setError(tr("The message to %1 wasn't deleted for everyone: %2").arg(name, error));
+    };
+    if (room) {
+        auto joined = m_muc->findRoom(entry.peer);
+        if (!joined)
+            return;
+        message.setOriginId(QXmppUtils::generateStanzaUuid());
+        joined->sendMessage(message).then(this, [report](QXmpp::Result<> &&result) {
+            if (auto *error = std::get_if<QXmppError>(&result))
+                report(error->description);
+        });
+    } else {
+        message.setType(QXmppMessage::Chat);
+        message.setId(QXmppUtils::generateStanzaUuid());
+        m_client->send(std::move(message)).then(this, [report](QXmpp::SendResult &&result) {
+            if (auto *error = std::get_if<QXmppError>(&result))
+                report(error->description);
+        });
+    }
+    markRevoked(entry);
+}
+
+void Backend::moderate(const HistoryEntry &entry, const QString &reason) {
+    auto room = m_muc->findRoom(entry.peer);
+    if (!room || !canModerate(entry))
+        return;
+    const qint64 id = entry.id;
+    const QString text = reason.trimmed();
+    room->moderateMessage(entry.archiveId, text).then(this, [this, id, text](QXmpp::Result<> &&result) {
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            setError(tr("The message wasn't removed: %1").arg(error->description));
+            return;
+        }
+        // The room tells everyone, us too; this doesn't wait for it.
+        const HistoryEntry line = m_history.byId(id);
+        if (line.id != 0) {
+            markRevoked(line, true, text);
+            refreshActivity(line.peer);
+        }
+    });
+}
+
+void Backend::markRevoked(const HistoryEntry &entry, bool moderated, const QString &reason) {
+    if (entry.id == 0 || isRevokedLine(entry))
+        return;
+    // "type" first, as the other revoked cards start: QJsonDocument would
+    // sort the keys.
+    QString url = QStringLiteral("wa-card:{\"type\":\"revoked\"");
+    if (moderated) {
+        url += QStringLiteral(",\"moderated\":true");
+        if (!reason.isEmpty()) {
+            const QByteArray quoted = QJsonDocument(QJsonArray{reason}).toJson(QJsonDocument::Compact);
+            url += QStringLiteral(",\"reason\":") + QString::fromUtf8(quoted.mid(1, quoted.size() - 2));
+        }
+    }
+    url += QLatin1Char('}');
+    const QString text = tr("This message was deleted");
+    m_history.revoke(entry.id, entry.peer, targetId(entry), text, url);
+    if (!entry.xmppId.isEmpty() && entry.xmppId != targetId(entry))
+        m_history.revoke(entry.id, entry.peer, entry.xmppId, text, url);
+    if (entry.peer == m_currentChat)
+        m_messages.revoke(entry.id, text, url);
+}
+
+void Backend::applyRetraction(const QString &peer, const QString &id, bool outgoing, const QString &sender) {
+    const HistoryEntry entry = m_history.findByAnyId(peer, id);
+    if (entry.id == 0 || entry.outgoing != outgoing)
+        return;
+    // In a room, the same nickname; between two, the other side or us.
+    if (m_rooms.contains(peer) && !outgoing && entry.sender != sender)
+        return;
+    markRevoked(entry);
+    refreshActivity(peer);
+}
+
+void Backend::removeLocally(const HistoryEntry &entry) {
+    m_history.remove(entry.id, entry.peer, {targetId(entry), entry.xmppId});
+    m_messages.remove(entry.id);
+}
+
+void Backend::refreshActivity(const QString &peer) {
+    const HistoryEntry last = m_history.lastLine(peer);
+    if (last.id != 0)
+        m_contacts.replaceActivity(peer, last.stamp, previewOf(last), last.outgoing);
+    else
+        m_contacts.replaceActivity(peer, {}, {}, false);
 }
 
 void Backend::startReply(qint64 messageId) {

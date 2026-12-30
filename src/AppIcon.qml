@@ -69,6 +69,8 @@ Item {
         // A pushpin, for a pinned conversation; a box, for the archived.
         "pushpin": "M8 3H16 M9.5 3V9.5L6.5 14H17.5L14.5 9.5V3 M12 14V21",
         "archive": "M3 4.5H21V8.5H3Z M4.5 8.5V19.5H19.5V8.5 M10 12.5H14",
+        // A bin, for deleting messages.
+        "trash": "M4 7H20 M9 7V4H15V7 M6 7L7 20H17L18 7 M10 11V16 M14 11V16",
         "ball": "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3 M5.6 5.6C9 9 9 15 5.6 18.4 M18.4 5.6C15 9 15 15 18.4 18.4",
         "bulb": "M9.5 18H14.5 M10.5 21H13.5 M12 3A6 6 0 0 0 8.5 13.9V15.5H15.5V13.9A6 6 0 0 0 12 3Z",
         "heart": "M12 20L4.6 12.6A4.6 4.6 0 0 1 12 6.6A4.6 4.6 0 0 1 19.4 12.6Z",

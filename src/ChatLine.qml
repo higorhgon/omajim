@@ -653,7 +653,10 @@ Item {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("This message was deleted")
+                            // A room's moderator's removal says so, and why.
+                            text: !card.moderated ? qsTr("This message was deleted")
+                                  : card.reason ? qsTr("Removed by a moderator: %1").arg(card.reason)
+                                  : qsTr("Removed by a moderator")
                             color: line.ui.muted
                             font.pixelSize: 13
                             font.italic: true
@@ -3045,6 +3048,11 @@ Item {
                 visible: line.pressLink !== ""
                 height: visible ? implicitHeight : 0
                 onTriggered: backend.copyText(line.pressLink)
+            }
+            AppMenuItem {
+                objectName: "deleteMessageItem"
+                text: qsTr("Delete…")
+                onTriggered: line.ListView.view.askDelete([line.messageId])
             }
             AppMenuSeparator {
                 visible: lineMenu.received.length > 0

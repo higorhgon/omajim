@@ -112,6 +112,8 @@ public:
     void setAvatar(const QString &jid, const QString &path);
     // Opens the conversation and moves it up if the line is its newest.
     void setActivity(const QString &jid, const QDateTime &stamp, const QString &text, bool outgoing);
+    // The chat's newest line, now an older one: the newest was deleted.
+    void replaceActivity(const QString &jid, const QDateTime &stamp, const QString &text, bool outgoing);
     void setOpen(const QString &jid, bool open);
     // Known for searching, without touching a name already there.
     void ensure(const QString &jid);
