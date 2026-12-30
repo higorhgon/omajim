@@ -82,7 +82,7 @@ signals:
     void messageEdited(const QString &chat, const QString &id, const QString &body);
     void messageRevoked(const QString &chat, const QString &id);
     void reactionReceived(const QString &chat, const QString &messageId,
-                          const QString &sender, const QString &emoji);
+                          const QString &sender, const QString &emoji, bool outgoing, bool live);
     void receiptReceived(const QString &chat, const QStringList &messageIds, const QString &kind,
                          qint64 until);
     void typingReceived(const QString &chat, const QString &sender, bool composing);

@@ -19,6 +19,7 @@ AppDialog {
         notificationsBox.checked = backend.notifications
         soundOnMessageBox.checked = backend.soundOnMessage
         openOnMessageBox.checked = backend.openOnMessage
+        notifyReactionsBox.checked = backend.notifyReactions
         textSmileysBox.checked = backend.textSmileys
         linkPreviewsBox.checked = backend.linkPreviews
         readMarkersBox.checked = backend.sendReadMarkers
@@ -40,6 +41,7 @@ AppDialog {
         backend.notifications = notificationsBox.checked
         backend.soundOnMessage = soundOnMessageBox.checked
         backend.openOnMessage = openOnMessageBox.checked
+        backend.notifyReactions = notifyReactionsBox.checked
         backend.textSmileys = textSmileysBox.checked
         backend.linkPreviews = linkPreviewsBox.checked
         backend.sendReadMarkers = readMarkersBox.checked
@@ -234,6 +236,13 @@ AppDialog {
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Notify me of new messages (never while Busy)")
+            }
+            AppCheckBox {
+                id: notifyReactionsBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                enabled: notificationsBox.checked
+                text: qsTr("Also when someone reacts to my messages")
             }
             AppCheckBox {
                 id: soundOnMessageBox

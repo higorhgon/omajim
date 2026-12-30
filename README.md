@@ -71,7 +71,10 @@ janela: seus contatos à esquerda e a conversa à direita.
   de um link, o menu também oferece copiar a URL (no celular, segure o
   link e use o botão de URL na barra). Um duplo clique na linha da
   mensagem, ao lado do balão, também começa a resposta, como no ZapFast e
-  no WhatsApp Web; no XMPP e no WhatsApp.
+  no WhatsApp Web; no XMPP e no WhatsApp. Quando alguém reage a uma
+  mensagem sua, chega uma notificação, como no Gajim ("Reagiu com 👍 a
+  “…”"), menos com a conversa aberta na tela, silenciada ou arquivada, ou
+  em Ocupado; desliga nas preferências.
 - Apagar mensagens (clique direito → "Apagar…", ou "Apagar" com mensagens
   selecionadas), como no WhatsApp: só deste computador, ou, nas suas, para
   todos (XEP-0424 no XMPP; no WhatsApp, até cerca de dois dias e meio
