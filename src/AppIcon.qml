@@ -83,6 +83,8 @@ Item {
         "view-once": "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3 M10.5 9.5L12.5 8V16 M10.5 16H14.5",
         "smartphone": "M7.5 3.5H16.5A2 2 0 0 1 18.5 5.5V18.5A2 2 0 0 1 16.5 20.5H7.5A2 2 0 0 1 5.5 18.5V5.5A2 2 0 0 1 7.5 3.5Z M12 17A0.5 0.5 0 1 0 12 17.1",
         "calendar": "M4.5 6.5H19.5A1.5 1.5 0 0 1 21 8V19A1.5 1.5 0 0 1 19.5 20.5H4.5A1.5 1.5 0 0 1 3 19V8A1.5 1.5 0 0 1 4.5 6.5Z M3 11H21 M8 3.5V7 M16 3.5V7",
+        // A funnel, for a search's filters.
+        "filter": "M4 5H20L14 12.5V19L10 21V12.5Z",
         "alert-circle": "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3 M12 8V12.5 M12 16A0.5 0.5 0 1 0 12 16.1",
         "qr-code": "M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H16V16H14Z M18 14H20V16H18Z M16 16H18V18H16Z M14 18H16V20H14Z M18 18H20V20H18Z",
         // Lucide's link icon, as the clock above is.

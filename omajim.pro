@@ -30,6 +30,7 @@ HEADERS += \
     src/qrcode.h \
     src/richtext.h \
     src/rosterstore.h \
+    src/searchquery.h \
     src/smileys.h \
     src/systeminsets.h \
     src/loginlink.h \
@@ -58,6 +59,7 @@ SOURCES += \
     src/qrcode.cpp \
     src/richtext.cpp \
     src/rosterstore.cpp \
+    src/searchquery.cpp \
     src/smileys.cpp \
     src/systeminsets.cpp \
     src/loginlink.cpp \

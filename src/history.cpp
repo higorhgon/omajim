@@ -1,5 +1,7 @@
 #include "history.h"
 
+#include <QRegularExpression>
+
 #include <algorithm>
 
 #include <QDir>
@@ -872,18 +874,92 @@ static QString folded(const QString &text) {
     return plain;
 }
 
-QList<qint64> History::search(const QString &peer, const QString &needle) const {
-    QList<qint64> ids;
-    const QString wanted = folded(needle.trimmed());
-    if (!isOpen() || wanted.isEmpty())
-        return ids;
+QString History::fold(const QString &text) {
+    return folded(text);
+}
+
+QList<HistoryEntry> History::find(const QString &peer, const SearchQuery &search,
+                                  const std::function<bool(const HistoryEntry &)> &fromMatches,
+                                  bool newestFirst, int limit) const {
+    QList<HistoryEntry> results;
+    if (!isOpen() || search.isEmpty())
+        return results;
+    const QString wanted = folded(search.text.trimmed());
+    // Files by their names too; has:file, only them.
+    QStringList where{search.file ? QStringLiteral("kind = 'file'") : QStringLiteral("kind IN ('text', 'file')")};
+    if (!peer.isEmpty())
+        where << QStringLiteral("peer = ?");
+    if (search.after.isValid())
+        where << QStringLiteral("stamp >= ?");
+    if (search.before.isValid())
+        where << QStringLiteral("stamp < ?");
     QSqlQuery query(QSqlDatabase::database(m_connection));
-    query.prepare("SELECT id, body FROM messages WHERE peer = ? AND kind = 'text' ORDER BY stamp, id");
+    query.prepare(QStringLiteral("SELECT id, peer, outgoing, body, stamp, sender, kind, url FROM messages WHERE %1"
+                                 " ORDER BY stamp %2, id %2")
+                      .arg(where.join(QStringLiteral(" AND ")), newestFirst ? QStringLiteral("DESC") : QStringLiteral("ASC")));
+    if (!peer.isEmpty())
+        query.addBindValue(peer);
+    if (search.after.isValid())
+        query.addBindValue(search.after.toMSecsSinceEpoch());
+    if (search.before.isValid())
+        query.addBindValue(search.before.toMSecsSinceEpoch());
+    if (!query.exec())
+        return results;
+    static const QRegularExpression web(QStringLiteral("(?:https?://|www\\.)\\S"), QRegularExpression::CaseInsensitiveOption);
+    while (query.next()) {
+        HistoryEntry entry;
+        entry.body = query.value(3).toString();
+        if (!wanted.isEmpty() && !folded(entry.body).contains(wanted))
+            continue;
+        if (search.link && !web.match(entry.body).hasMatch())
+            continue;
+        entry.id = query.value(0).toLongLong();
+        entry.peer = query.value(1).toString();
+        entry.outgoing = query.value(2).toBool();
+        entry.stamp = QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong(), QTimeZone::UTC);
+        entry.sender = query.value(5).toString();
+        entry.kind = query.value(6).toString();
+        entry.url = query.value(7).toString();
+        if (!search.from.isEmpty() && fromMatches && !fromMatches(entry))
+            continue;
+        results << entry;
+        if (limit > 0 && results.size() >= limit)
+            break;
+    }
+    return results;
+}
+
+QList<QDateTime> History::stampsBetween(const QString &peer, const QDateTime &from, const QDateTime &to) const {
+    QList<QDateTime> stamps;
+    if (!isOpen())
+        return stamps;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("SELECT stamp FROM messages WHERE peer = ? AND stamp >= ? AND stamp < ?");
     query.addBindValue(peer);
+    query.addBindValue(from.toMSecsSinceEpoch());
+    query.addBindValue(to.toMSecsSinceEpoch());
     if (query.exec())
         while (query.next())
-            if (folded(query.value(1).toString()).contains(wanted))
-                ids << query.value(0).toLongLong();
+            stamps << QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong(), QTimeZone::UTC);
+    return stamps;
+}
+
+qint64 History::firstFrom(const QString &peer, const QDateTime &from) const {
+    if (!isOpen())
+        return 0;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("SELECT id FROM messages WHERE peer = ? AND stamp >= ? ORDER BY stamp, id LIMIT 1");
+    query.addBindValue(peer);
+    query.addBindValue(from.toMSecsSinceEpoch());
+    return query.exec() && query.next() ? query.value(0).toLongLong() : 0;
+}
+
+QList<qint64> History::search(const QString &peer, const QString &needle) const {
+    QList<qint64> ids;
+    SearchQuery search;
+    search.text = needle;
+    for (const HistoryEntry &entry : find(peer, search, {}, false))
+        ids << entry.id;
     return ids;
 }
 

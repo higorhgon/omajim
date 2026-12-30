@@ -55,7 +55,13 @@ janela: seus contatos à esquerda e a conversa à direita.
   A lista de conversas mostra "Rascunho:" e o texto.
 - Ctrl+F busca no histórico inteiro da conversa, sem ligar para acentos;
   Enter e Shift+Enter passam pelos resultados, trazendo as mensagens
-  antigas quando preciso.
+  antigas quando preciso. Ctrl+G busca em todas as conversas. As duas aceitam
+  os filtros do Gajim, digitados ou pelo botão de filtros: `de:ana` (ou
+  `eu`), `em:2026-12-25` (ou um mês, `em:2026-12`, ou `25/12`), `antes:` e
+  `depois:` um dia, `tem:arquivo` e `tem:link`; em inglês também (`from:`,
+  `during:`, `before:`, `after:`, `has:file`, `has:link`). Um nome com
+  espaços vai entre aspas: `de:"Ana Maria"`. O calendário da barra do
+  Ctrl+F marca os dias com mensagens e leva até o dia escolhido.
 - Ctrl+V com uma imagem (um print, por exemplo) ou com arquivos copiados no
   gerenciador de arquivos (vídeos, documentos) pergunta antes e envia;
   texto continua sendo colado como texto. O clique direito nos campos de

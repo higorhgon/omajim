@@ -412,6 +412,14 @@ public:
     // Searching every conversation (Ctrl+G): newest matches first, with the
     // conversation's name, sender, body and time for the right sidebar.
     Q_INVOKABLE QVariantList searchAll(const QString &text) const;
+    // Both take Gajim's filters (SearchQuery): from:, during:, before:,
+    // after:, has:file, has:link. The words a search looks for, without
+    // them, to mark in the line found.
+    Q_INVOKABLE QString searchWords(const QString &text) const;
+    // The calendar of the open conversation: the days of a month (1 to 31)
+    // with lines, and the first line of a day or after it; 0 for none.
+    Q_INVOKABLE QVariantList daysWithMessages(int year, int month) const;
+    Q_INVOKABLE qint64 firstMessageFrom(int year, int month, int day) const;
     // What Ctrl+V would bring that isn't text: {kind: "files", paths} for
     // files copied in a file manager, {kind: "image"} for a picture such as
     // a screenshot, or an empty map.
@@ -708,6 +716,8 @@ private:
     // Reactions and replies point at a message by its id, or in a room by
     // the id the room gave it.
     QString targetId(const HistoryEntry &entry) const;
+    // Whether a line's writer is one a from: filter names.
+    bool writtenBy(const HistoryEntry &entry, const QStringList &names) const;
     bool canRetract(const HistoryEntry &entry) const;
     bool canModerate(const HistoryEntry &entry) const;
     void retract(const HistoryEntry &entry);

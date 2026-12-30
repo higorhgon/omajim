@@ -72,6 +72,7 @@
 #include "smileys.h"
 #include "messagemodel.h"
 #include "rosterstore.h"
+#include "searchquery.h"
 #include "secretstore.h"
 #include "textformat.h"
 #include "theme.h"
@@ -2667,6 +2668,103 @@ private slots:
         QVERIFY(backend.searchConversation("  ").isEmpty());
     }
 
+    void searchFiltersAreReadFromTheWords() {
+        const QDate today(2026, 12, 30);
+        const auto local = [](int y, int m, int d) {
+            return QDateTime(QDate(y, m, d), QTime(0, 0), QTimeZone::LocalTime).toUTC();
+        };
+        SearchQuery q = SearchQuery::parse("reunião from:ana during:2026-12-25 has:file", today);
+        QCOMPARE(q.text, QString("reunião"));
+        QCOMPARE(q.from, QStringList{"ana"});
+        QCOMPARE(q.after, local(2026, 12, 25));
+        QCOMPARE(q.before, local(2026, 12, 26));
+        QVERIFY(q.file);
+        QVERIFY(!q.link);
+
+        // In Portuguese, with a quoted name, a month and local dates.
+        q = SearchQuery::parse("de:\"Ana Maria\" em:2026-11 tem:link", today);
+        QVERIFY(q.text.isEmpty());
+        QCOMPARE(q.from, QStringList{"Ana Maria"});
+        QCOMPARE(q.after, local(2026, 11, 1));
+        QCOMPARE(q.before, local(2026, 12, 1));
+        QVERIFY(q.link);
+        q = SearchQuery::parse("antes:25/12 depois:10/12/2026", today);
+        QCOMPARE(q.before, local(2026, 12, 25));
+        QCOMPARE(q.after, local(2026, 12, 11));
+        q = SearchQuery::parse("on:ontem", today);
+        QCOMPARE(q.after, local(2026, 12, 29));
+
+        // What isn't a filter stays among the words: links, times, typos.
+        q = SearchQuery::parse("às 12:30 em https://example.org de: during:amanhã has:foto", today);
+        QCOMPARE(q.text, QString("às 12:30 em https://example.org de: during:amanhã has:foto"));
+        QVERIFY(!q.hasFilters());
+        QVERIFY(SearchQuery::parse("   ").isEmpty());
+    }
+
+    void conversationSearchTakesFiltersAndACalendar() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        const auto at = [](int day, int hour) {
+            return QDateTime(QDate(2026, 12, day), QTime(hour, 0), QTimeZone::LocalTime).toUTC();
+        };
+        {
+            History history;
+            QVERIFY(history.open(dir.filePath("data/accounts/alice@example.org/history.sqlite")));
+            auto add = [&](bool outgoing, const QString &body, const QDateTime &stamp, const QString &kind = "text") {
+                HistoryEntry entry;
+                entry.peer = "bob@example.org";
+                entry.outgoing = outgoing;
+                entry.body = body;
+                entry.kind = kind;
+                entry.stamp = stamp;
+                history.add(entry);
+            };
+            add(false, "bom dia, reunião às 10", at(20, 9));
+            add(true, "ok, reunião confirmada", at(20, 9).addSecs(60));
+            add(false, "olha https://example.org/pauta", at(22, 14));
+            add(false, "pauta.pdf", at(22, 15), "file");
+            add(true, "a reunião foi ótima", at(25, 18));
+        }
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        backend.openChat("bob@example.org");
+        const auto bodies = [&](const QString &search) {
+            QStringList found;
+            for (const QVariant &id : backend.searchConversation(search)) {
+                const int row = backend.revealMessage(id.toLongLong());
+                found << backend.messages()->data(backend.messages()->index(row), MessageModel::BodyRole).toString();
+            }
+            return found;
+        };
+        QCOMPARE(bodies("reuniao").size(), 3);
+        // Who wrote it: them by name or address, us as "eu"/"me"/"You".
+        QCOMPARE(bodies("reunião from:bob"), QStringList{"bom dia, reunião às 10"});
+        QCOMPARE(bodies("reunião de:eu"), (QStringList{"ok, reunião confirmada", "a reunião foi ótima"}));
+        // When.
+        QCOMPARE(bodies("reunião em:2026-12-25"), QStringList{"a reunião foi ótima"});
+        QCOMPARE(bodies("reunião antes:2026-12-21").size(), 2);
+        QCOMPARE(bodies("depois:2026-12-21").size(), 3);
+        // With a link, a file (by its name), or only filters.
+        QCOMPARE(bodies("tem:link"), QStringList{"olha https://example.org/pauta"});
+        QCOMPARE(bodies("has:file pauta"), QStringList{"pauta.pdf"});
+        QCOMPARE(backend.searchWords("pauta has:file"), QString("pauta"));
+        // Across all conversations too.
+        QCOMPARE(backend.searchAll("reunião de:eu").size(), 2);
+
+        // The calendar: the days with lines, and the first line of a day.
+        QCOMPARE(backend.daysWithMessages(2026, 12), (QVariantList{20, 22, 25}));
+        QVERIFY(backend.daysWithMessages(2026, 11).isEmpty());
+        const qint64 first = backend.firstMessageFrom(2026, 12, 22);
+        const int row = backend.revealMessage(first);
+        QCOMPARE(backend.messages()->data(backend.messages()->index(row), MessageModel::BodyRole).toString(),
+                 QString("olha https://example.org/pauta"));
+        // A day without lines goes to the next one with some.
+        QCOMPARE(backend.firstMessageFrom(2026, 12, 23),
+                 backend.searchConversation("em:2026-12-25").first().toLongLong());
+        QCOMPARE(backend.firstMessageFrom(2026, 12, 26), 0);
+    }
+
     void pastedPicturesAndFilesAreOfferedToSend() {
         QTemporaryDir dir;
         FakeSecretStore secrets;
@@ -4187,6 +4285,15 @@ ApplicationWindow {
                           theirs->mapToScene(QPointF(theirs->width() * 0.8, theirs->height() / 2)).toPoint());
         QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
         QCOMPARE(backend->replyingTo(), QString());
+
+        // The history calendar opens on this month, today's lines marked.
+        QObject *calendar = root->findChild<QObject *>("historyCalendar");
+        QVERIFY(calendar);
+        QMetaObject::invokeMethod(calendar, "openAt", Q_ARG(QVariant, QVariant::fromValue<QObject *>(theirs)),
+                                  Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(calendar->property("opened").toBool());
+        QVERIFY(calendar->property("days").toList().contains(QDate::currentDate().day()));
+        QVERIFY(root->findChild<QQuickItem *>("historyCalendarGrid"));
     }
 
     void linkPreviewReadsAPagesOpenGraphTags() {

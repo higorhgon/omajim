@@ -135,9 +135,11 @@ Rectangle {
         if (row < 0)
             return
         messages.showRow(row)
+        // The words looked for, without the filters.
+        const words = term ? backend.searchWords(term) : ""
         Qt.callLater(() => {
             const item = messages.itemAtIndex(row)
-            const found = item && term ? item.findText(term) : null
+            const found = item && words ? item.findText(words) : null
             if (found)
                 messages.setTextSelection(row, found.start, row, found.end)
         })
@@ -742,7 +744,7 @@ Rectangle {
                 id: searchField
                 Layout.fillWidth: true
                 implicitHeight: 34
-                placeholderText: qsTr("Search this conversation")
+                placeholderText: qsTr("Search this conversation (filters: from:, during:, has:file…)")
                 onTextChanged: searchDelay.restart()
                 Keys.onReturnPressed: event => pane.stepSearch(event.modifiers & Qt.ShiftModifier ? 1 : -1)
                 Keys.onEnterPressed: event => pane.stepSearch(event.modifiers & Qt.ShiftModifier ? 1 : -1)
@@ -759,6 +761,17 @@ Rectangle {
                       : qsTr("%1 of %2").arg(pane.searchIndex + 1).arg(pane.searchHits.length)
                 color: pane.ui.muted
                 font.pixelSize: 12
+            }
+            SearchFilters {
+                field: searchField
+            }
+            // Gajim's history calendar: to a day of this conversation.
+            IconButton {
+                id: calendarButton
+                objectName: "historyCalendarButton"
+                iconName: "calendar"
+                description: qsTr("Go to a day")
+                onClicked: historyCalendar.openAt(calendarButton)
             }
             IconButton {
                 iconName: "chevron-up"
@@ -2244,6 +2257,17 @@ Rectangle {
 
     NewSmileyDialog {
         id: newSmileyDialog
+    }
+
+    HistoryCalendar {
+        id: historyCalendar
+        objectName: "historyCalendar"
+        parent: Overlay.overlay
+        onPicked: (year, month, day) => {
+            const id = backend.firstMessageFrom(year, month, day)
+            if (id)
+                pane.jumpToMessage(id, "")
+        }
     }
 
     // Deleting lines, as WhatsApp asks: from this computer only, or, for
