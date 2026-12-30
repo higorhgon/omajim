@@ -552,7 +552,7 @@ private:
     void handleWhatsAppReaction(const QString &chat, const QString &messageId,
                                 const QString &sender, const QString &emoji, bool outgoing, bool live);
     void handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
-                               const QString &kind, qint64 until);
+                               const QString &kind, qint64 until, const QString &reader = {});
     void handleWhatsAppTyping(const QString &chat, const QString &sender, bool composing);
     void handleWhatsAppPresence(const QString &jid, bool online, qint64 lastSeen);
     void handleWhatsAppMediaDownloaded(const QString &id, const QString &chat,
@@ -633,6 +633,13 @@ private:
     // Whether a line just added was read elsewhere already.
     bool readElsewhere(const HistoryEntry &entry);
     void queueDisplayed(const QString &chat);
+    // Who read how far in a group (XEP-0333 markers in rooms, WhatsApp's
+    // receipts from each participant), shown under the line.
+    void noteRead(const QString &peer, const QString &reader, const QString &messageId);
+    void refreshReaders();
+    QVariantMap readerInfo(const QString &peer, const QString &reader) const;
+    // Ours in a room, for the others' read markers: the newest line seen.
+    void sendRoomMarker(const QString &room);
     void publishDisplayed(const QString &chat);
     void handleChatState(const QString &peer, int state);
     void sendChatState(int state);
@@ -844,6 +851,7 @@ private:
     QHash<QString, QString> m_displayedPublished;
     QHash<QString, QString> m_displayedPending;
     QHash<QString, QDateTime> m_displayedUntil;
+    QHash<QString, QString> m_roomMarked;
     QTimer *m_reconnectTimer = nullptr;
     int m_reconnectFailures = 0;
     QDate m_today = QDate::currentDate();

@@ -34,6 +34,9 @@ Item {
     // The card of the page the text links to: {url, title, description,
     // site, image}; empty for none.
     required property var linkPreview
+    // In a group, who read up to this line: [{key, name, avatar}].
+    required property var readers
+    readonly property bool hasReaders: !!(readers && readers.length > 0)
     readonly property bool hasLinkPreview: kind === "text" && sticker === "" && !hasWaCard
         && !!(linkPreview && linkPreview.url)
     // The picture, when the message is one custom smiley and nothing else.
@@ -172,7 +175,7 @@ Item {
     property string pressLink: ""
 
     width: ListView.view.width
-    height: bubble.height
+    height: bubble.height + (hasReaders ? readersRow.height + 4 : 0)
 
     readonly property string stateLabel: {
         switch (transferState) {
@@ -2967,6 +2970,45 @@ Item {
         lineMenuLoader.active = true
         if (lineMenuLoader.item)
             lineMenuLoader.item.popup()
+    }
+
+    // Who read up to here, under the bubble on its outer side, as Gajim
+    // shows them: a few faces, then how many more; their names on hover.
+    Row {
+        id: readersRow
+        objectName: "readersRow"
+        visible: line.hasReaders
+        readonly property int shown: 6
+        y: bubble.height + 4
+        x: line.outgoing ? bubble.x + bubble.width - width : bubble.x
+        height: 16
+        spacing: -4
+        layoutDirection: line.outgoing ? Qt.RightToLeft : Qt.LeftToRight
+        HoverHandler { id: readersHover }
+        ToolTip.visible: readersHover.hovered
+        ToolTip.text: line.hasReaders
+                      ? qsTr("Read by %1").arg(line.readers.map(reader => reader.name).join(", ")) : ""
+        Repeater {
+            model: line.hasReaders ? line.readers.slice(0, readersRow.shown) : []
+            delegate: ContactAvatar {
+                required property var modelData
+                width: 16
+                height: 16
+                jid: modelData.key
+                name: modelData.name
+                source: modelData.avatar || ""
+                presence: ""
+            }
+        }
+        Label {
+            visible: line.hasReaders && line.readers.length > readersRow.shown
+            leftPadding: 6
+            rightPadding: 6
+            anchors.verticalCenter: parent.verticalCenter
+            text: "+" + (line.hasReaders ? line.readers.length - readersRow.shown : 0)
+            color: line.ui.muted
+            font.pixelSize: 11
+        }
     }
 
     // Right-click / long-press: answer, react, edit, copy, keep a smiley.

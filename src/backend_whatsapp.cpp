@@ -1112,10 +1112,29 @@ void Backend::handleWhatsAppReaction(const QString &chat, const QString &message
 }
 
 void Backend::handleWhatsAppReceipt(const QString &chat, const QStringList &messageIds,
-                                    const QString &kind, qint64 until) {
+                                    const QString &kind, qint64 until, const QString &reader) {
     QString bare = normalizedJid(chat);
     if (m_waLidToPn.contains(bare))
         bare = m_waLidToPn.value(bare);
+
+    // In a group, each participant reads on their own: how far, to show
+    // who read which line.
+    if (kind == QLatin1String("read") && !reader.isEmpty() && m_rooms.contains(bare)) {
+        QString who = normalizedJid(reader);
+        if (m_waLidToPn.contains(who))
+            who = m_waLidToPn.value(who);
+        HistoryEntry newest;
+        QString newestId;
+        for (const QString &id : messageIds) {
+            const HistoryEntry line = m_history.findByAnyId(bare, id);
+            if (line.id != 0 && (newest.id == 0 || line.stamp > newest.stamp)) {
+                newest = line;
+                newestId = id;
+            }
+        }
+        if (newest.id != 0)
+            noteRead(bare, who, newestId);
+    }
 
     // Build list of candidate peers (exact JID + Brazilian 8/9-digit sibling if present).
     QStringList peers{bare};

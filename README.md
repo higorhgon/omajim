@@ -124,6 +124,12 @@ janela: seus contatos à esquerda e a conversa à direita.
   salas ficam no topo da lista, cada mensagem mostra o apelido de quem
   escreveu, e só notificam quando alguém escreve o seu apelido ou manda uma
   mensagem privada. Convites aparecem na lista de contatos.
+  - Quem leu até onde, como no Gajim: embaixo da última mensagem que cada
+    participante leu, o avatar dele (o nome ao passar o mouse), pelos
+    marcadores de leitura (XEP-0333) das salas e pelas confirmações de
+    leitura dos grupos do WhatsApp. O Omajim também avisa na sala até
+    onde você leu, se "Avisar quando eu ler as mensagens" estiver
+    ligado.
   - `@` e o começo de um apelido (ou Tab depois do começo) completam o
     apelido, quem escreveu por último primeiro; ↑/↓ escolhem, Tab ou Enter
     confirmam. Na lista de participantes, um clique ou "Mencionar" põe

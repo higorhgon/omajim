@@ -84,7 +84,7 @@ signals:
     void reactionReceived(const QString &chat, const QString &messageId,
                           const QString &sender, const QString &emoji, bool outgoing, bool live);
     void receiptReceived(const QString &chat, const QStringList &messageIds, const QString &kind,
-                         qint64 until);
+                         qint64 until, const QString &reader);
     void typingReceived(const QString &chat, const QString &sender, bool composing);
     void presenceReceived(const QString &jid, bool online, qint64 lastSeen);
     void mediaDownloaded(const QString &id, const QString &chat, const QString &path,

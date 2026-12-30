@@ -391,7 +391,8 @@ void WhatsAppClient::handleEventJson(const QByteArray &json) {
             ids << v.toString();
         emit receiptReceived(obj.value(QStringLiteral("chat")).toString(), ids,
                              obj.value(QStringLiteral("kind")).toString(),
-                             obj.value(QStringLiteral("until")).toInteger(0));
+                             obj.value(QStringLiteral("until")).toInteger(0),
+                             obj.value(QStringLiteral("reader")).toString());
     } else if (ev == QLatin1String("typing")) {
         emit typingReceived(obj.value(QStringLiteral("chat")).toString(),
                             obj.value(QStringLiteral("sender")).toString(),

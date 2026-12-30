@@ -44,6 +44,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const {
     }
     case RouteRole: return m_routes.value(entry.id);
     case LinkPreviewRole: return m_linkPreviews.value(entry.id);
+    case ReadersRole: return m_readers.value(entry.id);
     case PreviewRole: return m_previews.contains(entry.id) ? QUrl::fromLocalFile(m_previews.value(entry.id)).toString() : QString();
     }
     return {};
@@ -57,7 +58,7 @@ QHash<int, QByteArray> MessageModel::roleNames() const {
             {UrlRole, "url"}, {EditedRole, "edited"},
             {PreviewRole, "preview"}, {RouteRole, "route"}, {SelectedRole, "selected"},
             {ReplyRole, "reply"}, {ReactionsRole, "reactions"}, {SmileysRole, "smileys"}, {ForwardedRole, "forwarded"}, {XhtmlRole, "xhtml"}, {SendStateRole, "sendState"}, {DayRole, "day"},
-            {LinkPreviewRole, "linkPreview"}};
+            {LinkPreviewRole, "linkPreview"}, {ReadersRole, "readers"}};
 }
 
 void MessageModel::reset(const QList<HistoryEntry> &entries) {
@@ -214,6 +215,22 @@ void MessageModel::setLinkPreview(qint64 id, const QVariantMap &preview) {
     const int row = rowOf(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {LinkPreviewRole});
+}
+
+void MessageModel::setReaders(const QHash<qint64, QVariantList> &readers) {
+    QSet<qint64> changed;
+    for (auto it = m_readers.cbegin(); it != m_readers.cend(); ++it)
+        if (readers.value(it.key()) != it.value())
+            changed.insert(it.key());
+    for (auto it = readers.cbegin(); it != readers.cend(); ++it)
+        if (m_readers.value(it.key()) != it.value())
+            changed.insert(it.key());
+    m_readers = readers;
+    for (const qint64 id : std::as_const(changed)) {
+        const int row = rowOf(id);
+        if (row >= 0)
+            emit dataChanged(index(row), index(row), {ReadersRole});
+    }
 }
 
 void MessageModel::clearLinkPreviews() {

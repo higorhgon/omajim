@@ -113,7 +113,9 @@ bool History::open(const QString &path) {
                     query.exec("CREATE TABLE IF NOT EXISTS aliases (jid TEXT PRIMARY KEY, alias TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS drafts (peer TEXT PRIMARY KEY, runs TEXT NOT NULL)") &&
                     query.exec("CREATE TABLE IF NOT EXISTS reactions (peer TEXT NOT NULL, message_id TEXT NOT NULL,"
-                               " sender TEXT NOT NULL, emojis TEXT NOT NULL, PRIMARY KEY (peer, message_id, sender))");
+                               " sender TEXT NOT NULL, emojis TEXT NOT NULL, PRIMARY KEY (peer, message_id, sender))") &&
+                    query.exec("CREATE TABLE IF NOT EXISTS read_markers (peer TEXT NOT NULL, reader TEXT NOT NULL,"
+                               " message_id TEXT NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY (peer, reader))");
     if (!ok) {
         m_error = query.lastError().text();
         db.close();
@@ -505,6 +507,39 @@ void History::remove(qint64 id, const QString &peer, const QStringList &messageI
         query.addBindValue(messageId);
         query.exec();
     }
+}
+
+bool History::setReadMarker(const QString &peer, const QString &reader, const QString &messageId,
+                            const QDateTime &stamp) {
+    if (!isOpen() || reader.isEmpty() || messageId.isEmpty())
+        return false;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("SELECT message_id, stamp FROM read_markers WHERE peer = ? AND reader = ?");
+    query.addBindValue(peer);
+    query.addBindValue(reader);
+    if (query.exec() && query.next()
+        && (query.value(0).toString() == messageId || query.value(1).toLongLong() > stamp.toMSecsSinceEpoch()))
+        return false;
+    query.prepare("INSERT OR REPLACE INTO read_markers (peer, reader, message_id, stamp) VALUES (?, ?, ?, ?)");
+    query.addBindValue(peer);
+    query.addBindValue(reader);
+    query.addBindValue(messageId);
+    query.addBindValue(stamp.toMSecsSinceEpoch());
+    return query.exec();
+}
+
+QList<ReadMarker> History::readMarkers(const QString &peer) const {
+    QList<ReadMarker> markers;
+    if (!isOpen())
+        return markers;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("SELECT reader, message_id, stamp FROM read_markers WHERE peer = ? ORDER BY reader");
+    query.addBindValue(peer);
+    if (query.exec())
+        while (query.next())
+            markers.append({query.value(0).toString(), query.value(1).toString(),
+                            QDateTime::fromMSecsSinceEpoch(query.value(2).toLongLong(), QTimeZone::UTC)});
+    return markers;
 }
 
 void History::rememberArchiveId(const QString &peer, const QString &xmppId, const QString &archiveId) {
