@@ -36,6 +36,7 @@
 #include <QDomDocument>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QMimeData>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -3720,6 +3721,130 @@ ApplicationWindow {
         for (const QChar letter : closeLabel)
             QTest::keyClick(window, letter.toLatin1());
         QTRY_VERIFY(!viewer->property("visible").toBool());
+    }
+
+    void doubleClickBesideAMessageAnswersIt() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        secrets.passwords.insert("alice@example.org", "secret");
+        {
+            QSettings settings(dir.filePath("config/omajim.conf"), QSettings::IniFormat);
+            settings.setValue("accounts/list", QStringList{"alice@example.org"});
+            settings.setValue("account/jid", "alice@example.org");
+            settings.setValue("hosts/alice@example.org", "127.0.0.1:1");
+            settings.setValue("account/status", "offline");
+        }
+        {
+            History history;
+            QDir().mkpath(dir.filePath("data/accounts/alice@example.org"));
+            QVERIFY(history.open(dir.filePath("data/accounts/alice@example.org/history.sqlite")));
+            HistoryEntry theirs;
+            theirs.peer = "bob@example.org";
+            theirs.body = "Oi";
+            theirs.xmppId = "m1";
+            theirs.stamp = QDateTime::currentDateTimeUtc().addSecs(-60);
+            history.add(theirs);
+            HistoryEntry ours;
+            ours.peer = "bob@example.org";
+            ours.outgoing = true;
+            ours.body = "Tudo bem?";
+            ours.xmppId = "m2";
+            ours.stamp = QDateTime::currentDateTimeUtc();
+            history.add(ours);
+        }
+        Accounts accounts(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        accounts.start();
+
+        Theme theme({}, nullptr, {}, dir.filePath("config/omajim.conf"));
+        Translator translator;
+        LinkHints hints;
+        Composer composer;
+        EmojiCatalog emojis(dir.filePath("config/omajim.conf"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("accounts", &accounts);
+        engine.rootContext()->setContextProperty("backend", accounts.current());
+        engine.rootContext()->setContextProperty("linkHints", &hints);
+        engine.rootContext()->setContextProperty("composerFormat", &composer);
+        engine.rootContext()->setContextProperty("emojis", &emojis);
+
+        const QString srcDir = QFINDTESTDATA("../src");
+        QVERIFY(!srcDir.isEmpty());
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    id: win
+    width: 900; height: 700; visible: true
+    readonly property bool compact: false
+    readonly property bool typing: false
+    readonly property bool showShortcuts: false
+    function presenceLabel(p) { return p }
+    ChatPane { anchors.fill: parent }
+}
+)", QUrl::fromLocalFile(srcDir + QStringLiteral("/TestHost.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        Backend *backend = accounts.current();
+        backend->openChat("bob@example.org");
+
+        // A conversation's line by its text, and the bubble in it.
+        const std::function<QQuickItem *(QQuickItem *, const QString &)> findLine =
+            [&](QQuickItem *item, const QString &body) -> QQuickItem * {
+            if (item->isVisible() && item->metaObject()->indexOfProperty("isRevokedCard") >= 0
+                && item->property("body").toString() == body)
+                return item;
+            for (QQuickItem *child : item->childItems()) {
+                if (QQuickItem *found = findLine(child, body))
+                    return found;
+            }
+            return nullptr;
+        };
+        const auto bubbleOf = [](QQuickItem *line) -> QQuickItem * {
+            for (QQuickItem *child : line->childItems()) {
+                if (child->inherits("QQuickRectangle"))
+                    return child;
+            }
+            return nullptr;
+        };
+        QQuickItem *theirs = nullptr;
+        QQuickItem *ours = nullptr;
+        QTRY_VERIFY((theirs = findLine(window->contentItem(), "Oi")));
+        QTRY_VERIFY((ours = findLine(window->contentItem(), "Tudo bem?")));
+        QQuickItem *theirBubble = bubbleOf(theirs);
+        QQuickItem *ourBubble = bubbleOf(ours);
+        QVERIFY(theirBubble && ourBubble);
+        QTRY_VERIFY(theirBubble->width() > 0 && theirBubble->width() < theirs->width() / 2);
+        QVERIFY(ourBubble->x() > ours->width() / 2);
+        QCOMPARE(backend->replyingTo(), QString());
+
+        // Beside their message, on its right: it's the one answered.
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           theirs->mapToScene(QPointF(theirs->width() * 0.8, theirs->height() / 2)).toPoint());
+        QTRY_VERIFY(backend->replyingTo().endsWith(QStringLiteral("Oi")));
+
+        // Beside ours, on its left, the answer moves to it.
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           ours->mapToScene(QPointF(ours->width() * 0.2, ours->height() / 2)).toPoint());
+        QTRY_VERIFY(backend->replyingTo().endsWith(QStringLiteral("Tudo bem?")));
+
+        // On the bubble itself a double click picks a word, and answers nothing.
+        backend->cancelReply();
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           theirBubble->mapToScene(QPointF(theirBubble->width() / 2, theirBubble->height() / 2)).toPoint());
+        QTest::qWait(50);
+        QCOMPARE(backend->replyingTo(), QString());
+
+        // Nor does a single click beside it.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          theirs->mapToScene(QPointF(theirs->width() * 0.8, theirs->height() / 2)).toPoint());
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        QCOMPARE(backend->replyingTo(), QString());
     }
 
 private:

@@ -2671,6 +2671,20 @@ Item {
         function onTextSelectionChanged() { line.syncTextSelection() }
     }
 
+    // A double click on the message's line, beside its bubble, answers it,
+    // as in ZapFast and WhatsApp Web; on the bubble it picks a word. The
+    // bubble's own area takes its clicks first, but lets those on pictures
+    // and buttons through, hence the check.
+    TapHandler {
+        objectName: "lineReplyTap"
+        enabled: Qt.platform.os !== "android" && !line.isRevokedCard
+        acceptedButtons: Qt.LeftButton
+        onDoubleTapped: eventPoint => {
+            if (!bubble.contains(line.mapToItem(bubble, eventPoint.position)))
+                backend.startReply(line.messageId)
+        }
+    }
+
     MouseArea {
         id: pointer
         anchors.fill: bubble
