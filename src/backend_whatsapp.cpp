@@ -499,7 +499,9 @@ void Backend::setChatPinned(const QString &jid, bool pinned) {
 // What didn't reach WhatsApp goes back to how it was, with a word why.
 void Backend::handleWhatsAppChatActionFailed(const QString &chat, const QString &action, bool value,
                                              const QString &error) {
-    if (action == QLatin1String("archive")) {
+    if (action == QLatin1String("revoke")) {
+        setError(tr("Couldn't delete the message for everyone: %1").arg(error));
+    } else if (action == QLatin1String("archive")) {
         handleWhatsAppChatFlags(chat, -1, value ? 0 : 1, -1);
         setError((value ? tr("Couldn't archive the conversation: %1") : tr("Couldn't unarchive the conversation: %1"))
                      .arg(error));

@@ -117,6 +117,12 @@ public:
     // local attachment metadata and reactions.
     void revoke(qint64 id, const QString &peer, const QString &messageId,
                 const QString &body, const QString &url);
+    // Takes a line out of the history, with its reactions: deleted here
+    // only, the others still have it.
+    void remove(qint64 id, const QString &peer, const QStringList &messageIds);
+    // The server's id of one of our room lines, from its echo: the room's
+    // id for it is what retractions and replies point at.
+    void rememberArchiveId(const QString &peer, const QString &xmppId, const QString &archiveId);
     // When the newest line of a conversation was written, or invalid.
     QDateTime lastStamp(const QString &peer) const;
 

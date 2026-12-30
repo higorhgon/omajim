@@ -16,6 +16,7 @@
 #include <QXmppFallback.h>
 #include <QXmppMessage.h>
 #include <QXmppMessageReaction.h>
+#include <QXmppMessageRetraction.h>
 #include <QXmppMucData.h>
 #include <QXmppMucManagerV2.h>
 #include <QXmppPepBookmarkManager.h>
@@ -729,6 +730,103 @@ private slots:
         QVERIFY(!backend.currentChatTyping());
         backend.openChat("bob@example.org");
         QVERIFY(backend.currentChatTyping());
+    }
+
+    void messagesAreDeletedHereOrForEveryone() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        const QString bob = "bob@example.org";
+        backend.openChat(bob);
+        auto *messages = backend.messages();
+        auto chat = [&](const QString &from, const QString &to, const QString &id, const QString &body) {
+            QXmppMessage message(from, to, body);
+            message.setType(QXmppMessage::Chat);
+            message.setId(id);
+            return message;
+        };
+        auto retraction = [&](const QString &from, const QString &to, const QString &id) {
+            // As we send them: no fallback body.
+            QXmppMessage message = chat(from, to, "r-" + id, {});
+            message.setRetraction(QXmppMessageRetraction(id));
+            return message;
+        };
+        const auto revoked = [&](int row) {
+            return messages->data(messages->index(row), MessageModel::UrlRole).toString()
+                .startsWith(QStringLiteral("wa-card:{\"type\":\"revoked\""));
+        };
+        emit backend.client()->messageReceived(chat(bob + "/phone", "alice@example.org", "b1", "deles"));
+        // Ours, from another device of ours (a carbon).
+        emit backend.client()->messageReceived(chat("alice@example.org/phone", bob, "a1", "nosso"));
+        emit backend.client()->messageReceived(chat(bob + "/phone", "alice@example.org", "b2", "outra"));
+        QCOMPARE(messages->rowCount(), 3);
+        const qint64 theirs = messages->data(messages->index(0), MessageModel::IdRole).toLongLong();
+        const qint64 ours = messages->data(messages->index(1), MessageModel::IdRole).toLongLong();
+
+        // Ours can go for everyone, theirs only from here.
+        QVERIFY(backend.deleteOptions({ours}).value("everyone").toBool());
+        QVERIFY(!backend.deleteOptions({theirs}).value("everyone").toBool());
+        QVERIFY(!backend.deleteOptions({ours, theirs}).value("everyone").toBool());
+
+        // They can't take back one of ours, nor does the fallback become a line.
+        emit backend.client()->messageReceived(retraction(bob + "/phone", "alice@example.org", "a1"));
+        QCOMPARE(messages->rowCount(), 3);
+        QVERIFY(!revoked(1));
+        // They take back theirs: shown as deleted.
+        emit backend.client()->messageReceived(retraction(bob + "/phone", "alice@example.org", "b1"));
+        QTRY_VERIFY(revoked(0));
+        // And we, from another device, ours.
+        emit backend.client()->messageReceived(retraction("alice@example.org/phone", bob, "a1"));
+        QVERIFY(revoked(1));
+        QVERIFY(!revoked(2));
+        // Already deleted: nothing more to delete for everyone.
+        QVERIFY(!backend.deleteOptions({ours}).value("everyone").toBool());
+
+        // From this computer only: gone from the conversation and the history.
+        const qint64 other = messages->data(messages->index(2), MessageModel::IdRole).toLongLong();
+        backend.deleteMessages({other}, false);
+        QCOMPARE(messages->rowCount(), 2);
+        backend.openChat("carol@example.org");
+        backend.openChat(bob);
+        QCOMPARE(messages->rowCount(), 2);
+        // The list's preview is the line now last, not the deleted one.
+        QVERIFY(backend.contacts()->data(backend.contacts()->index(backend.contacts()->rowOf(bob)),
+                                         ContactModel::LastMessageRole).toString() != QString("outra"));
+
+        // In a room: one's own retraction, by the same nickname only; a
+        // moderator's, as the room says.
+        auto *bookmarks = backend.client()->findExtension<QXmppPepBookmarkManager>();
+        emit bookmarks->bookmarksAdded({QXmppMucBookmark("team@rooms.example.org", "Team", false, {}, {})});
+        backend.openChat("team@rooms.example.org");
+        auto *muc = backend.client()->findExtension<QXmppMucManagerV2>();
+        auto roomMessage = [](const QString &nick, const QString &id, const QString &stanzaId, const QString &body) {
+            QXmppMessage message("team@rooms.example.org/" + nick, "alice@example.org", body);
+            message.setType(QXmppMessage::GroupChat);
+            message.setId(id);
+            message.setStanzaIds({QXmppStanzaId{stanzaId, "team@rooms.example.org"}});
+            return message;
+        };
+        emit muc->messageReceived("team@rooms.example.org", roomMessage("bob", "r1", "s1", "um"));
+        emit muc->messageReceived("team@rooms.example.org", roomMessage("carol", "r2", "s2", "dois"));
+        QCOMPARE(messages->rowCount(), 2);
+        QXmppMessage spoof = roomMessage("carol", "x1", "s3", "fallback");
+        spoof.setRetraction(QXmppMessageRetraction("s1"));
+        emit muc->messageReceived("team@rooms.example.org", spoof);
+        QCOMPARE(messages->rowCount(), 2);
+        QVERIFY(!revoked(0));
+        QXmppMessage own = roomMessage("bob", "x2", "s4", "fallback");
+        own.setRetraction(QXmppMessageRetraction("s1"));
+        emit muc->messageReceived("team@rooms.example.org", own);
+        QVERIFY(revoked(0));
+        QXmppMessageRetraction moderated("s2");
+        QXmppMessageModeration moderation;
+        moderation.setReason("spam");
+        moderated.setModeration(moderation);
+        emit muc->messageRetracted("team@rooms.example.org", moderated);
+        QVERIFY(revoked(1));
+        QVERIFY(messages->data(messages->index(1), MessageModel::UrlRole).toString().contains("\"reason\":\"spam\""));
     }
 
     void roomsListFirstAndKeepWhoWrote() {

@@ -135,6 +135,11 @@ enum Command {
         chat: String,
         pinned: bool,
     },
+    // Deletes one of our messages for everyone in the chat.
+    RevokeMessage {
+        chat: String,
+        message_id: String,
+    },
     FetchGroupInfo {
         chat: String,
     },
@@ -788,6 +793,39 @@ impl Worker {
 
     // Archives or pins (or undoes it) as the phone would, under the address
     // WhatsApp keys the conversation by; a failure goes back to Omajim.
+    // On success the message turns into "deleted" here as it does when
+    // another device deletes it; a failure says why.
+    fn revoke_message(&self, chat: String, message_id: String) {
+        let sink = self.sink.clone();
+        let fail = move |chat: String, error: String| {
+            sink.emit(&OutEvent::ChatActionFailed {
+                chat,
+                action: "revoke".to_owned(),
+                value: true,
+                error,
+            });
+        };
+        let target = self.action_jids.get(&chat).cloned().unwrap_or_else(|| chat.clone());
+        let Some(client) = self.client.clone() else {
+            fail(chat, "Not connected".to_owned());
+            return;
+        };
+        let Ok(jid) = Jid::from_str(&target) else {
+            fail(chat, format!("Invalid address: {target}"));
+            return;
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            match client
+                .revoke_message_raw(jid, message_id.clone(), whatsapp_rust::RevokeType::Sender)
+                .await
+            {
+                Ok(_) => sink.emit(&OutEvent::MessageRevoked { chat, id: message_id }),
+                Err(error) => fail(chat, error.to_string()),
+            }
+        });
+    }
+
     fn send_chat_action(&self, chat: String, action: &'static str, value: bool) {
         let sink = self.sink.clone();
         let fail = move |chat: String, error: String| {
@@ -1123,6 +1161,9 @@ impl Worker {
                         error: res.err().map(|e| format!("{e} (jid={jid})")),
                     }));
                 });
+            }
+            Command::RevokeMessage { chat, message_id } => {
+                self.revoke_message(chat, message_id);
             }
             Command::EditText {
                 chat,

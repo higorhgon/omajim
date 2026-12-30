@@ -205,6 +205,17 @@ void ContactModel::setActivity(const QString &jid, const QDateTime &stamp, const
     emit contactChanged(jid);
 }
 
+void ContactModel::replaceActivity(const QString &jid, const QDateTime &stamp, const QString &text, bool outgoing) {
+    if (!m_contacts.contains(jid))
+        return;
+    Contact &contact = m_contacts[jid];
+    contact.lastActivity = stamp;
+    contact.lastMessage = text;
+    contact.lastOutgoing = outgoing;
+    rebuild();
+    emit contactChanged(jid);
+}
+
 void ContactModel::ensure(const QString &jid) {
     if (m_contacts.contains(jid))
         return;

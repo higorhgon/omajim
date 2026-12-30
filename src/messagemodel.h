@@ -60,6 +60,9 @@ public:
     void setLink(qint64 id, const QString &url, const QString &xmppId);
     void applyCorrection(qint64 id, const QString &body, const QString &xhtml = {});
     void revoke(qint64 id, const QString &body, const QString &url);
+    // A line deleted from this computer's history.
+    void remove(qint64 id);
+    void setArchiveId(qint64 id, const QString &archiveId);
     // A picture to show for a file line, as a local path; not kept in the
     // history, since it's rebuilt from the files on disk.
     void setPreview(qint64 id, const QString &path);

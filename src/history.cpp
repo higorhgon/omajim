@@ -490,6 +490,34 @@ void History::revoke(qint64 id, const QString &peer, const QString &messageId,
     }
 }
 
+void History::remove(qint64 id, const QString &peer, const QStringList &messageIds) {
+    if (!isOpen() || id == 0)
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("DELETE FROM messages WHERE id = ?");
+    query.addBindValue(id);
+    query.exec();
+    for (const QString &messageId : messageIds) {
+        if (messageId.isEmpty())
+            continue;
+        query.prepare("DELETE FROM reactions WHERE peer = ? AND message_id = ?");
+        query.addBindValue(peer);
+        query.addBindValue(messageId);
+        query.exec();
+    }
+}
+
+void History::rememberArchiveId(const QString &peer, const QString &xmppId, const QString &archiveId) {
+    if (!isOpen() || xmppId.isEmpty() || archiveId.isEmpty())
+        return;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare("UPDATE messages SET archive_id = ? WHERE peer = ? AND xmpp_id = ? AND archive_id = ''");
+    query.addBindValue(archiveId);
+    query.addBindValue(peer);
+    query.addBindValue(xmppId);
+    query.exec();
+}
+
 void History::renameSender(const QString &jid, const QString &name) {
     if (!isOpen() || jid.isEmpty() || name.isEmpty())
         return;

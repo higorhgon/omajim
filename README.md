@@ -72,6 +72,13 @@ janela: seus contatos à esquerda e a conversa à direita.
   link e use o botão de URL na barra). Um duplo clique na linha da
   mensagem, ao lado do balão, também começa a resposta, como no ZapFast e
   no WhatsApp Web; no XMPP e no WhatsApp.
+- Apagar mensagens (clique direito → "Apagar…", ou "Apagar" com mensagens
+  selecionadas), como no WhatsApp: só deste computador, ou, nas suas, para
+  todos (XEP-0424 no XMPP; no WhatsApp, até cerca de dois dias e meio
+  depois). Quem modera uma sala também remove a mensagem de qualquer
+  pessoa para todos (XEP-0425), com um motivo se quiser. Quando alguém
+  apaga, a mensagem vira "Esta mensagem foi apagada", ou "Removida por um
+  moderador".
 - Links `xmpp:` abrem no próprio Omajim, numa mensagem ou vindos do
   navegador (o Omajim se registra para eles): o de uma pessoa abre a
   conversa; o de uma sala (`?join`, com a senha quando o link traz

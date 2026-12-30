@@ -338,6 +338,13 @@ public:
     Q_INVOKABLE void cancelEditing();
     // Answering a line (XEP-0461): the next message quotes it.
     Q_INVOKABLE void startReply(qint64 messageId);
+    // Deleting messages: {everyone, moderate} says whether the lines can go
+    // for everyone (ours: XEP-0424 or WhatsApp's revoke) and whether that
+    // takes removing them as a room's moderator (XEP-0425). Without
+    // everyone, they go from this computer's history only.
+    Q_INVOKABLE QVariantMap deleteOptions(const QVariantList &ids) const;
+    Q_INVOKABLE void deleteMessages(const QVariantList &ids, bool everyone, const QString &reason = {});
+    Q_INVOKABLE QVariantList selectedMessageIds() const;
     Q_INVOKABLE void cancelReply();
     // Adds or takes back one of our reactions to a line (XEP-0444).
     Q_INVOKABLE void toggleReaction(qint64 messageId, const QString &emoji);
@@ -690,6 +697,18 @@ private:
     // Reactions and replies point at a message by its id, or in a room by
     // the id the room gave it.
     QString targetId(const HistoryEntry &entry) const;
+    bool canRetract(const HistoryEntry &entry) const;
+    bool canModerate(const HistoryEntry &entry) const;
+    void retract(const HistoryEntry &entry);
+    void moderate(const HistoryEntry &entry, const QString &reason);
+    // A line shown as deleted, for everyone: by whoever wrote it, or a
+    // room's moderator.
+    void markRevoked(const HistoryEntry &entry, bool moderated = false, const QString &reason = {});
+    // A retraction that came: only whoever wrote the line may take it back.
+    void applyRetraction(const QString &peer, const QString &id, bool outgoing, const QString &sender);
+    void removeLocally(const HistoryEntry &entry);
+    // After a line is gone or changed: the chat's preview in the list.
+    void refreshActivity(const QString &peer);
     QString ownReactionKey(const QString &peer) const;
     void applyReaction(const QString &peer, const QString &sender, const QXmppMessageReaction &reaction);
     void quoteReply(QXmppMessage &message, HistoryEntry &entry);

@@ -149,6 +149,31 @@ void MessageModel::applyCorrection(qint64 id, const QString &body, const QString
     emit dataChanged(index(row), index(row), {BodyRole, EditedRole, XhtmlRole, LinkPreviewRole});
 }
 
+void MessageModel::remove(qint64 id) {
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    beginRemoveRows({}, row, row);
+    m_entries.removeAt(row);
+    endRemoveRows();
+    m_progress.remove(id);
+    m_previews.remove(id);
+    m_linkPreviews.remove(id);
+    m_routes.remove(id);
+    m_replies.remove(id);
+    m_reactions.remove(id);
+    m_held.remove(id);
+    if (m_selected.remove(id))
+        emit selectionChanged();
+    emit countChanged();
+}
+
+void MessageModel::setArchiveId(qint64 id, const QString &archiveId) {
+    const int row = rowOf(id);
+    if (row >= 0)
+        m_entries[row].archiveId = archiveId;
+}
+
 void MessageModel::revoke(qint64 id, const QString &body, const QString &url) {
     const int row = rowOf(id);
     if (row < 0)
