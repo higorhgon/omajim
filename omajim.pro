@@ -25,6 +25,7 @@ HEADERS += \
     src/gajimimport.h \
     src/history.h \
     src/linkhints.h \
+    src/linkpreview.h \
     src/messagemodel.h \
     src/qrcode.h \
     src/richtext.h \
@@ -52,6 +53,7 @@ SOURCES += \
     src/gajimimport.cpp \
     src/history.cpp \
     src/linkhints.cpp \
+    src/linkpreview.cpp \
     src/messagemodel.cpp \
     src/qrcode.cpp \
     src/richtext.cpp \

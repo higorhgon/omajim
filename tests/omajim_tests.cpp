@@ -64,6 +64,7 @@
 #include "gajimimport.h"
 #include "history.h"
 #include "linkhints.h"
+#include "linkpreview.h"
 #include "richtext.h"
 #include "composer.h"
 #include "smileys.h"
@@ -3845,6 +3846,177 @@ ApplicationWindow {
                           theirs->mapToScene(QPointF(theirs->width() * 0.8, theirs->height() / 2)).toPoint());
         QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
         QCOMPARE(backend->replyingTo(), QString());
+    }
+
+    void linkPreviewReadsAPagesOpenGraphTags() {
+        QCOMPARE(LinkPreview::firstWebLink("veja www.exemplo.com.br/x, e https://a.org"), QString("https://www.exemplo.com.br/x"));
+        QCOMPARE(LinkPreview::firstWebLink("fale comigo em xmpp:ana@example.org ou mailto:a@b.org"), QString());
+        QCOMPARE(LinkPreview::firstWebLink("http://example.org/a?b=1."), QString("http://example.org/a?b=1"));
+
+        // Never this computer or the network here, by name or address.
+        QVERIFY(LinkPreview::isFetchable(QUrl("https://example.org/page")));
+        QVERIFY(LinkPreview::isFetchable(QUrl("http://93.184.216.34/")));
+        for (const char *local : {"http://localhost:8080/", "http://127.0.0.1/", "http://192.168.0.1/admin",
+                                  "http://10.0.0.5/", "http://172.16.3.4/", "http://169.254.1.1/", "http://[::1]/",
+                                  "http://[fd00::1]/", "http://roteador/", "http://nas.local/", "ftp://example.org/",
+                                  "file:///etc/passwd", "http://0.0.0.0/", "http://100.64.1.1/"})
+            QVERIFY2(!LinkPreview::isFetchable(QUrl(QString::fromLatin1(local))), local);
+
+        // Either order of the attributes, either quotes, entities, and a
+        // picture relative to the page.
+        const QByteArray page = R"(<!doctype html><html><head>
+            <title>Ignored when og:title is there</title>
+            <meta content="Caf&eacute; &amp; P&atilde;o &#8212; o &#x201C;guia&#x201D;" property="og:title">
+            <meta property='og:description' content='Tudo   sobre
+                p&atilde;o.'>
+            <meta name="description" content="not this one">
+            <meta property="og:site_name" content="Padaria S&Atilde;O">
+            <meta property="og:image" content="/img/capa.jpg">
+            </head><body><meta property="og:title" content="from the body"></body></html>)";
+        LinkPreview::Info info = LinkPreview::parse(page, QUrl("https://padaria.example/receitas/pao"));
+        QCOMPARE(info.title, QString::fromUtf8("Café & Pão — o “guia”"));
+        QCOMPARE(info.description, QString::fromUtf8("Tudo sobre pão."));
+        QCOMPARE(info.site, QString::fromUtf8("Padaria SÃO"));
+        QCOMPARE(info.image, QString("https://padaria.example/img/capa.jpg"));
+
+        // Without Open Graph: the <title>, the description, and the host
+        // for a site name; the charset from the header.
+        const QByteArray latin = QString::fromUtf8("<html><head><title>Ação</title>"
+                                                   "<meta name=\"description\" content=\"Descrição\"></head></html>")
+                                     .toLatin1();
+        info = LinkPreview::parse(latin, QUrl("https://www.exemplo.org/a"), "text/html; charset=ISO-8859-1");
+        QCOMPARE(info.title, QString::fromUtf8("Ação"));
+        QCOMPARE(info.description, QString::fromUtf8("Descrição"));
+        QCOMPARE(info.site, QString("exemplo.org"));
+        QVERIFY(info.image.isEmpty());
+
+        // Nothing to show: no card.
+        info = LinkPreview::parse("<html><head></head><body>oi</body></html>", QUrl("https://example.org/"));
+        QVERIFY(info.isEmpty());
+        QVERIFY(LinkPreview::toMap(info).isEmpty());
+
+        // Kept and read back as it was.
+        info.title = "T";
+        info.description = "D";
+        info.site = "S";
+        info.url = "https://example.org/";
+        info.image = "/tmp/x.jpg";
+        const LinkPreview::Info back = LinkPreview::fromJson(LinkPreview::toJson(info));
+        QCOMPARE(back.title, info.title);
+        QCOMPARE(back.image, info.image);
+        QCOMPARE(LinkPreview::toMap(back).value("image").toString(), QUrl::fromLocalFile("/tmp/x.jpg").toString());
+    }
+
+    void linkPreviewCardShowsUnderTheMessage() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        secrets.passwords.insert("alice@example.org", "secret");
+        {
+            QSettings settings(dir.filePath("config/omajim.conf"), QSettings::IniFormat);
+            settings.setValue("accounts/list", QStringList{"alice@example.org"});
+            settings.setValue("account/jid", "alice@example.org");
+            settings.setValue("hosts/alice@example.org", "127.0.0.1:1");
+            settings.setValue("account/status", "offline");
+        }
+        const QString link = "https://example.org/artigo";
+        const QString base = dir.filePath("data/accounts/alice@example.org/previews/link_")
+                             + QCryptographicHash::hash(link.toUtf8(), QCryptographicHash::Sha1).toHex();
+        {
+            History history;
+            QDir().mkpath(dir.filePath("data/accounts/alice@example.org/previews"));
+            QVERIFY(history.open(dir.filePath("data/accounts/alice@example.org/history.sqlite")));
+            HistoryEntry entry;
+            entry.peer = "bob@example.org";
+            entry.body = "Olha isto: " + link;
+            entry.xmppId = "m1";
+            entry.stamp = QDateTime::currentDateTimeUtc();
+            history.add(entry);
+            HistoryEntry plain;
+            plain.peer = "bob@example.org";
+            plain.body = "Sem link";
+            plain.xmppId = "m2";
+            plain.stamp = QDateTime::currentDateTimeUtc();
+            history.add(plain);
+            QImage picture(320, 160, QImage::Format_RGB32);
+            picture.fill(Qt::blue);
+            QVERIFY(picture.save(base + ".jpg"));
+            LinkPreview::Info info;
+            info.url = link;
+            info.title = "Um artigo";
+            info.description = "Sobre algo";
+            info.site = "example.org";
+            info.image = base + ".jpg";
+            write(base + ".json", LinkPreview::toJson(info));
+        }
+        Accounts accounts(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        accounts.start();
+
+        Theme theme({}, nullptr, {}, dir.filePath("config/omajim.conf"));
+        Translator translator;
+        LinkHints hints;
+        Composer composer;
+        EmojiCatalog emojis(dir.filePath("config/omajim.conf"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("accounts", &accounts);
+        engine.rootContext()->setContextProperty("backend", accounts.current());
+        engine.rootContext()->setContextProperty("linkHints", &hints);
+        engine.rootContext()->setContextProperty("composerFormat", &composer);
+        engine.rootContext()->setContextProperty("emojis", &emojis);
+
+        const QString srcDir = QFINDTESTDATA("../src");
+        QVERIFY(!srcDir.isEmpty());
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    id: win
+    width: 900; height: 700; visible: true
+    readonly property bool compact: false
+    readonly property bool typing: false
+    readonly property bool showShortcuts: false
+    function presenceLabel(p) { return p }
+    ChatPane { anchors.fill: parent }
+}
+)", QUrl::fromLocalFile(srcDir + QStringLiteral("/TestHost.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        Backend *backend = accounts.current();
+        QVERIFY(backend->linkPreviews());
+        backend->openChat("bob@example.org");
+
+        const auto cards = [&] {
+            QList<QQuickItem *> found;
+            const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (item->objectName() == QLatin1String("linkPreviewCard") && item->isVisible())
+                    found << item;
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(window->contentItem());
+            return found;
+        };
+        // One card, for the line with the link, with the page's title.
+        QTRY_COMPARE(cards().size(), 1);
+        QQuickItem *card = cards().first();
+        QQuickItem *up = card;
+        while (up && up->metaObject()->indexOfProperty("isRevokedCard") < 0)
+            up = up->parentItem();
+        QVERIFY(up);
+        QCOMPARE(up->property("linkPreview").toMap().value("title").toString(), QString("Um artigo"));
+        // With its picture, once loaded.
+        QTRY_VERIFY(card->height() > 160 / 2);
+
+        // Turned off, the cards go; on again, they're back from the cache.
+        backend->setLinkPreviews(false);
+        QTRY_COMPARE(cards().size(), 0);
+        backend->setLinkPreviews(true);
+        QTRY_COMPARE(cards().size(), 1);
     }
 
 private:

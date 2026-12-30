@@ -40,6 +40,7 @@ public:
         XhtmlRole,
         SendStateRole,
         DayRole,
+        LinkPreviewRole,
     };
 
     explicit MessageModel(QObject *parent = nullptr);
@@ -63,6 +64,10 @@ public:
     // history, since it's rebuilt from the files on disk.
     void setPreview(qint64 id, const QString &path);
     void setRoute(qint64 id, const QString &route);
+    // The card for the link in a text line ({url, title, description,
+    // site, image}); empty for none. Rebuilt from the cache, like pictures.
+    void setLinkPreview(qint64 id, const QVariantMap &preview);
+    void clearLinkPreviews();
     // What a line answers ({name, text, id}) and its reactions
     // ([{emoji, count, mine, who}]), worked out by the backend.
     void setReply(qint64 id, const QVariantMap &reply);
@@ -100,6 +105,7 @@ private:
     QHash<qint64, double> m_progress;
     QHash<qint64, QString> m_previews;
     QHash<qint64, QString> m_routes;
+    QHash<qint64, QVariantMap> m_linkPreviews;
     QSet<qint64> m_selected;
     QSet<qint64> m_held;
     QHash<qint64, QVariantMap> m_replies;

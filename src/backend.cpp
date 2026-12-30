@@ -21,7 +21,10 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusUnixFileDescriptor>
 #endif
+#include <QBuffer>
 #include <QImage>
+#include <QImageReader>
+#include <QPainter>
 #include <QMimeData>
 #include <QDesktopServices>
 #include <QDomElement>
@@ -885,6 +888,23 @@ void Backend::setTextSmileys(bool on) {
         return;
     m_settings.setValue("ui/textSmileys", on);
     emit textSmileysChanged();
+}
+
+bool Backend::linkPreviews() const {
+    return m_settings.value("ui/linkPreviews", true).toBool();
+}
+
+void Backend::setLinkPreviews(bool on) {
+    if (on == linkPreviews())
+        return;
+    m_settings.setValue("ui/linkPreviews", on);
+    emit linkPreviewsChanged();
+    if (!on) {
+        m_messages.clearLinkPreviews();
+        return;
+    }
+    for (const HistoryEntry &entry : m_messages.entries())
+        ensureLinkPreview(entry);
 }
 
 bool Backend::autoDownloadImages() const {
@@ -3575,8 +3595,10 @@ bool Backend::applyCorrection(const HistoryEntry &correction, const QString &rep
     if (original.id == 0 || original.outgoing != correction.outgoing || original.sender != correction.sender)
         return false;
     m_history.applyCorrection(original.id, correction.body, correction.xmppId, correction.xhtml);
-    if (original.peer == m_currentChat)
+    if (original.peer == m_currentChat) {
         m_messages.applyCorrection(original.id, correction.body, correction.xhtml);
+        ensureLinkPreview(m_messages.entry(original.id));
+    }
     return true;
 }
 
@@ -3628,6 +3650,7 @@ bool Backend::sendCorrection(const QString &body, const QString &xhtml) {
         m_wa->editText(m_currentChat, original.xmppId, body);
         m_history.applyCorrection(original.id, body, original.xmppId, xhtml);
         m_messages.applyCorrection(original.id, body, xhtml);
+        ensureLinkPreview(m_messages.entry(original.id));
         return true;
     }
 
@@ -3662,6 +3685,7 @@ bool Backend::sendCorrection(const QString &body, const QString &xhtml) {
     }
     m_history.applyCorrection(original.id, body, id, xhtml);
     m_messages.applyCorrection(original.id, body, xhtml);
+    ensureLinkPreview(m_messages.entry(original.id));
     return true;
 }
 
@@ -3907,6 +3931,170 @@ QString Backend::previewPath(const QString &url) const {
     return QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/" + hash + "." + suffix);
 }
 
+// A page is read only this far for its card; the tags are in its head.
+static const qint64 LinkPageLimit = 1024 * 1024;
+// And its picture only up to this size, shown at most this wide.
+static const qint64 LinkImageLimit = 5 * 1024 * 1024;
+static const int LinkImageWidth = 640;
+
+QString Backend::linkPreviewBase(const QString &link) const {
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(link.toUtf8(), QCryptographicHash::Sha1).toHex());
+    return QDir(m_dataDirectory).filePath("accounts/" + m_jid + "/previews/link_" + hash);
+}
+
+void Backend::ensureLinkPreview(const HistoryEntry &entry) {
+    if (entry.id == 0 || entry.kind != QLatin1String("text") || entry.url.startsWith(QLatin1String("wa-card:")))
+        return;
+    const QString link = linkPreviews() ? LinkPreview::firstWebLink(entry.body) : QString();
+    if (link.isEmpty()) {
+        m_messages.setLinkPreview(entry.id, {});
+        return;
+    }
+    QFile cached(linkPreviewBase(link) + QStringLiteral(".json"));
+    if (cached.open(QIODevice::ReadOnly)) {
+        m_messages.setLinkPreview(entry.id, LinkPreview::toMap(LinkPreview::fromJson(cached.readAll())));
+        return;
+    }
+    m_messages.setLinkPreview(entry.id, {});
+    // WhatsApp's cards come with the message, made by whoever sent it.
+    if (isWhatsApp() || m_linkPreviewFailed.contains(link))
+        return;
+    // Fetching a page tells its server our address, so, as for pictures,
+    // only for links from people in the roster and rooms we're in.
+    const bool known = m_rooms.contains(entry.peer) || m_knownContacts.contains(entry.peer) || entry.outgoing;
+    if (!known || !LinkPreview::isFetchable(QUrl(link)))
+        return;
+    QList<qint64> &waiting = m_linkPreviewWaiting[link];
+    const bool fetching = !waiting.isEmpty();
+    if (!waiting.contains(entry.id))
+        waiting.append(entry.id);
+    if (!fetching)
+        fetchLinkPreview(link);
+}
+
+void Backend::fetchLinkPreview(const QString &link) {
+    QNetworkRequest request{QUrl(link)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (compatible; Omajim)"));
+    request.setRawHeader("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
+    request.setMaximumRedirectsAllowed(5);
+    request.setTransferTimeout(15000);
+    QNetworkReply *reply = m_network->get(request);
+    auto body = std::make_shared<QByteArray>();
+    auto enough = std::make_shared<bool>(false);
+    auto notPage = std::make_shared<bool>(false);
+    // A redirect may not lead to this computer or the network here either.
+    connect(reply, &QNetworkReply::redirected, reply, [reply](const QUrl &to) {
+        if (LinkPreview::isFetchable(to))
+            emit reply->redirectAllowed();
+        else
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::metaDataChanged, reply, [reply, notPage] {
+        const QString type = reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300 && status < 400)
+            return;
+        if (!type.isEmpty() && !type.contains(QLatin1String("html"))) {
+            *notPage = true;
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::readyRead, reply, [reply, body, enough] {
+        body->append(reply->read(LinkPageLimit - body->size()));
+        if (body->size() >= LinkPageLimit && !*enough) {
+            *enough = true;
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, link, body, enough, notPage] {
+        reply->deleteLater();
+        if (!*enough)
+            body->append(reply->read(LinkPageLimit - body->size()));
+        if (*notPage) {
+            // A file, not a page: nothing to show, now or later.
+            saveLinkPreview(link, {}, {});
+            return;
+        }
+        if (!*enough && reply->error() != QNetworkReply::NoError) {
+            trace("link preview: " + link + ": " + reply->errorString());
+            m_linkPreviewFailed.insert(link);
+            m_linkPreviewWaiting.remove(link);
+            return;
+        }
+        LinkPreview::Info info = LinkPreview::parse(*body, reply->url(),
+                                                    reply->header(QNetworkRequest::ContentTypeHeader).toByteArray());
+        info.url = link;
+        if (!info.isEmpty() && !info.image.isEmpty() && LinkPreview::isFetchable(QUrl(info.image)))
+            fetchLinkPreviewImage(link, info);
+        else
+            saveLinkPreview(link, info, {});
+    });
+}
+
+void Backend::fetchLinkPreviewImage(const QString &link, const LinkPreview::Info &info) {
+    QNetworkRequest request{QUrl(info.image)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 (compatible; Omajim)"));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
+    request.setMaximumRedirectsAllowed(5);
+    request.setTransferTimeout(20000);
+    QNetworkReply *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::redirected, reply, [reply](const QUrl &to) {
+        if (LinkPreview::isFetchable(to))
+            emit reply->redirectAllowed();
+        else
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64 total) {
+        if (received > LinkImageLimit || total > LinkImageLimit)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, link, info] {
+        reply->deleteLater();
+        QImage image;
+        if (reply->error() == QNetworkReply::NoError) {
+            QByteArray data = reply->readAll();
+            QBuffer buffer(&data);
+            QImageReader reader(&buffer);
+            const QSize size = reader.size();
+            // One with absurd dimensions is left out, as for pictures.
+            if (size.isValid() && qint64(size.width()) * size.height() <= 50'000'000LL) {
+                if (size.width() > LinkImageWidth)
+                    reader.setScaledSize(QSize(LinkImageWidth, std::max(1, size.height() * LinkImageWidth / size.width())));
+                image = reader.read();
+            }
+        }
+        // The card is worth having without its picture.
+        saveLinkPreview(link, info, image);
+    });
+}
+
+void Backend::saveLinkPreview(const QString &link, LinkPreview::Info info, const QImage &image) {
+    const QString base = linkPreviewBase(link);
+    QDir().mkpath(QFileInfo(base).absolutePath());
+    info.image.clear();
+    if (!image.isNull()) {
+        const QImage scaled = image.width() > LinkImageWidth
+            ? image.scaledToWidth(LinkImageWidth, Qt::SmoothTransformation) : image;
+        // Over white, where the picture is see-through: JPEG keeps no alpha.
+        QImage flat(scaled.size(), QImage::Format_RGB32);
+        flat.fill(Qt::white);
+        QPainter painter(&flat);
+        painter.drawImage(0, 0, scaled);
+        painter.end();
+        if (flat.save(base + QStringLiteral(".jpg"), "JPEG", 85))
+            info.image = base + QStringLiteral(".jpg");
+    }
+    QSaveFile file(base + QStringLiteral(".json"));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(LinkPreview::toJson(info));
+        file.commit();
+    }
+    const QVariantMap preview = LinkPreview::toMap(info);
+    for (const qint64 id : m_linkPreviewWaiting.take(link))
+        m_messages.setLinkPreview(id, preview);
+}
+
 static QImage blurThumbnail(const QImage &src) {
     if (src.isNull())
         return {};
@@ -3950,6 +4138,7 @@ static QImage blurThumbnail(const QImage &src) {
 }
 
 void Backend::ensurePreview(const HistoryEntry &entry) {
+    ensureLinkPreview(entry);
     if (entry.url.startsWith(QLatin1String("wa-card:"))) {
         const QJsonObject obj = QJsonDocument::fromJson(entry.url.mid(8).toUtf8()).object();
         const QString type = obj.value(QStringLiteral("type")).toString();

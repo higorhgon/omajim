@@ -682,5 +682,6 @@
   "Couldn't archive the conversation: %1": "Não foi possível arquivar a conversa: %1",
   "Couldn't unarchive the conversation: %1": "Não foi possível desarquivar a conversa: %1",
   "Couldn't pin the conversation: %1": "Não foi possível fixar a conversa: %1",
-  "Couldn't unpin the conversation: %1": "Não foi possível desafixar a conversa: %1"
+  "Couldn't unpin the conversation: %1": "Não foi possível desafixar a conversa: %1",
+  "Show previews of links (from contacts and rooms only)": "Mostrar prévias dos links (só de contatos e salas)"
 }

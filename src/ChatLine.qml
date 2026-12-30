@@ -31,6 +31,11 @@ Item {
     required property var reply
     required property var reactions
     required property var smileys
+    // The card of the page the text links to: {url, title, description,
+    // site, image}; empty for none.
+    required property var linkPreview
+    readonly property bool hasLinkPreview: kind === "text" && sticker === "" && !hasWaCard
+        && !!(linkPreview && linkPreview.url)
     // The picture, when the message is one custom smiley and nothing else.
     readonly property string sticker: {
         backend.smileys.revision
@@ -290,6 +295,7 @@ Item {
                         : measure.implicitWidth <= 0 ? line.width * 0.72
                         : Math.max(Math.ceil(measure.implicitWidth) + 2, Math.ceil(senderMeasure.implicitWidth) + 2,
                                    line.reply && line.reply.id ? 220 : 64,
+                                   line.hasLinkPreview ? 300 : 0,
                                    (reactionLoader.item ? reactionLoader.item.implicitWidth + 8 : 0) + Math.ceil(stampRow.implicitWidth) + 2) + 28)
         height: content.implicitHeight + (tightMedia ? 8 : 20)
         radius: theme.radius
@@ -490,6 +496,80 @@ Item {
                 selectionColor: line.ui.accent
                 selectedTextColor: line.ui.accentText
                 font.pixelSize: line.isBigEmoji ? 35 : 14
+            }
+
+            // The card of the page the text links to; a click opens it.
+            Loader {
+                id: linkCardLoader
+                Layout.fillWidth: true
+                active: line.hasLinkPreview
+                visible: active
+                sourceComponent: Rectangle {
+                    objectName: "linkPreviewCard"
+                    implicitHeight: linkColumn.implicitHeight + 16
+                    radius: Math.min(6, theme.radius)
+                    color: Qt.alpha(line.ui.background, 0.6)
+                    clip: true
+
+                    Rectangle {
+                        width: 3
+                        height: parent.height
+                        color: line.ui.accent
+                    }
+                    ColumnLayout {
+                        id: linkColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        anchors.leftMargin: 12
+                        spacing: 3
+                        Image {
+                            id: linkImage
+                            Layout.fillWidth: true
+                            visible: source.toString() !== "" && status === Image.Ready
+                            Layout.preferredHeight: visible && sourceSize.width > 0
+                                                    ? Math.min(180, width * sourceSize.height / sourceSize.width) : 0
+                            Layout.bottomMargin: visible ? 3 : 0
+                            source: line.linkPreview.image || ""
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            smooth: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: line.linkPreview.site || ""
+                            color: line.ui.muted
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: line.linkPreview.title || ""
+                            color: line.ui.foreground
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: line.linkPreview.description || ""
+                            color: line.ui.muted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                        }
+                    }
+                    TapHandler {
+                        onTapped: backend.openLink(line.linkPreview.url)
+                    }
+                }
             }
 
             // Rich WhatsApp cards: interactive polls, location & live location
@@ -2717,6 +2797,7 @@ Item {
             const over = item => item && item.visible && item.contains(mapToItem(item, x, y))
             return over(quoteLoader.item) || over(reactionLoader.item)
                 || over(stickerLoader.item) || over(waCardLoader.item)
+                || over(linkCardLoader.item)
         }
 
         // Covering the bubble, this area's cursor is the one that shows, so
@@ -2731,7 +2812,7 @@ Item {
                 return rx.childAt(point.x, point.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
             }
             if (line.kind === "text") {
-                if (over(quoteLoader.item) || over(stickerLoader.item))
+                if (over(quoteLoader.item) || over(stickerLoader.item) || over(linkCardLoader.item))
                     return Qt.PointingHandCursor
                 if (over(waCardLoader.item))
                     return line.isPassiveCard ? Qt.ArrowCursor : Qt.PointingHandCursor

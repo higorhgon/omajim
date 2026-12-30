@@ -43,6 +43,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const {
         return smileys;
     }
     case RouteRole: return m_routes.value(entry.id);
+    case LinkPreviewRole: return m_linkPreviews.value(entry.id);
     case PreviewRole: return m_previews.contains(entry.id) ? QUrl::fromLocalFile(m_previews.value(entry.id)).toString() : QString();
     }
     return {};
@@ -55,7 +56,8 @@ QHash<int, QByteArray> MessageModel::roleNames() const {
             {DeliveredRole, "delivered"}, {SenderRole, "sender"},
             {UrlRole, "url"}, {EditedRole, "edited"},
             {PreviewRole, "preview"}, {RouteRole, "route"}, {SelectedRole, "selected"},
-            {ReplyRole, "reply"}, {ReactionsRole, "reactions"}, {SmileysRole, "smileys"}, {ForwardedRole, "forwarded"}, {XhtmlRole, "xhtml"}, {SendStateRole, "sendState"}, {DayRole, "day"}};
+            {ReplyRole, "reply"}, {ReactionsRole, "reactions"}, {SmileysRole, "smileys"}, {ForwardedRole, "forwarded"}, {XhtmlRole, "xhtml"}, {SendStateRole, "sendState"}, {DayRole, "day"},
+            {LinkPreviewRole, "linkPreview"}};
 }
 
 void MessageModel::reset(const QList<HistoryEntry> &entries) {
@@ -142,7 +144,9 @@ void MessageModel::applyCorrection(qint64 id, const QString &body, const QString
     m_entries[row].body = body;
     m_entries[row].xhtml = xhtml;
     m_entries[row].edited = true;
-    emit dataChanged(index(row), index(row), {BodyRole, EditedRole, XhtmlRole});
+    // The link may be another now; the backend looks for its card again.
+    m_linkPreviews.remove(id);
+    emit dataChanged(index(row), index(row), {BodyRole, EditedRole, XhtmlRole, LinkPreviewRole});
 }
 
 void MessageModel::revoke(qint64 id, const QString &body, const QString &url) {
@@ -160,11 +164,12 @@ void MessageModel::revoke(qint64 id, const QString &body, const QString &url) {
     e.xhtml.clear();
     e.smileys.clear();
     m_previews.remove(id);
+    m_linkPreviews.remove(id);
     m_progress.remove(id);
     m_reactions.remove(id);
     emit dataChanged(index(row), index(row),
                      {KindRole, BodyRole, UrlRole, FilePathRole, FileSizeRole, StateRole,
-                      ProgressRole, EditedRole, PreviewRole, ReactionsRole, SmileysRole, XhtmlRole});
+                      ProgressRole, EditedRole, PreviewRole, ReactionsRole, SmileysRole, XhtmlRole, LinkPreviewRole});
 }
 
 void MessageModel::setPreview(qint64 id, const QString &path) {
@@ -172,6 +177,26 @@ void MessageModel::setPreview(qint64 id, const QString &path) {
     const int row = rowOf(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {PreviewRole});
+}
+
+void MessageModel::setLinkPreview(qint64 id, const QVariantMap &preview) {
+    if (m_linkPreviews.value(id) == preview)
+        return;
+    if (preview.isEmpty())
+        m_linkPreviews.remove(id);
+    else
+        m_linkPreviews.insert(id, preview);
+    const int row = rowOf(id);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {LinkPreviewRole});
+}
+
+void MessageModel::clearLinkPreviews() {
+    if (m_linkPreviews.isEmpty())
+        return;
+    m_linkPreviews.clear();
+    if (!m_entries.isEmpty())
+        emit dataChanged(index(0), index(m_entries.size() - 1), {LinkPreviewRole});
 }
 
 void MessageModel::setRoute(qint64 id, const QString &route) {
