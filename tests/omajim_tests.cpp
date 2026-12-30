@@ -19,6 +19,7 @@
 #include <QXmppMucData.h>
 #include <QXmppMucManagerV2.h>
 #include <QXmppPepBookmarkManager.h>
+#include <QXmppPubSubManager.h>
 #include <QXmppResultSet.h>
 #include <QXmppDiscoveryManager.h>
 #include <QXmppRosterIq.h>
@@ -626,6 +627,75 @@ private slots:
         model.reset(history.recent("bob@example.org", 2));
         model.markDelivered("m2");
         QVERIFY(!model.data(model.index(1), MessageModel::DeliveredRole).toBool());
+    }
+
+    void readOnAnotherDeviceIsNotUnreadHere() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        const QString bob = "bob@example.org";
+        auto inject = [&](const QString &id, const QString &stanzaId, const QString &body) {
+            QXmppMessage message(bob + "/phone", "alice@example.org", body);
+            message.setType(QXmppMessage::Chat);
+            message.setId(id);
+            message.setStanzaIds({QXmppStanzaId{stanzaId, "alice@example.org"}});
+            emit backend.client()->messageReceived(message);
+        };
+        // The PEP news of our node (XEP-0490), as another device publishes.
+        auto *pubsub = backend.client()->findExtension<QXmppPubSubManager>();
+        QVERIFY(pubsub);
+        auto displayed = [&](const QString &from, const QString &chat, const QString &stanzaId) {
+            QDomDocument doc;
+            QVERIFY(doc.setContent(QStringLiteral(
+                "<message xmlns='jabber:client' from='%1' to='alice@example.org/omajim'>"
+                "<event xmlns='http://jabber.org/protocol/pubsub#event'>"
+                "<items node='urn:xmpp:mds:displayed:0'><item id='%2'>"
+                "<displayed xmlns='urn:xmpp:mds:displayed:0'>"
+                "<stanza-id xmlns='urn:xmpp:sid:0' id='%3' by='alice@example.org'/>"
+                "</displayed></item></items></event></message>").arg(from, chat, stanzaId),
+                QDomDocument::ParseOption::UseNamespaceProcessing));
+            QVERIFY(pubsub->handleStanza(doc.documentElement()));
+        };
+        const auto unread = [&] { return backend.contacts()->contact(bob).unread; };
+
+        inject("m1", "s1", "um");
+        inject("m2", "s2", "dois");
+        inject("m3", "s3", "tres");
+        QCOMPARE(unread(), 3);
+
+        // Read up to the second on the phone: one left here.
+        displayed("alice@example.org", bob, "s2");
+        QCOMPARE(unread(), 1);
+        // Someone else's node says nothing of what we read.
+        displayed("mallory@example.org", bob, "s3");
+        QCOMPARE(unread(), 1);
+        // Nor does an older place bring unread lines back.
+        displayed("alice@example.org", bob, "s1");
+        QCOMPARE(unread(), 1);
+        displayed("alice@example.org", bob, "s3");
+        QCOMPARE(unread(), 0);
+
+        // Read elsewhere before it reached us: when it comes, it's read,
+        // and only what comes after counts.
+        inject("m4", "s4", "quatro");
+        QCOMPARE(unread(), 1);
+        displayed("alice@example.org", bob, "s5");
+        QCOMPARE(unread(), 1);
+        inject("m5", "s5", "cinco");
+        QCOMPARE(unread(), 0);
+        inject("m6", "s6", "seis");
+        QCOMPARE(unread(), 1);
+
+        // A line from before what was read, late from the archive, is read.
+        QXmppMessage late(bob + "/phone", "alice@example.org", "antiga");
+        late.setType(QXmppMessage::Chat);
+        late.setId("m0");
+        late.setStamp(QDateTime::currentDateTimeUtc().addSecs(-3600));
+        late.setStanzaIds({QXmppStanzaId{"s0", "alice@example.org"}});
+        emit backend.client()->messageReceived(late);
+        QCOMPARE(unread(), 1);
     }
 
     void typingShowsForTheOpenChat() {

@@ -93,6 +93,10 @@ janela: seus contatos à esquerda e a conversa à direita.
   (visto aqui ou perguntado ao servidor, XEP-0012) e, se estiver online
   mas longe do computador, desde quando (XEP-0319). No ausente automático,
   o Omajim também avisa aos contatos desde quando você está fora.
+- Lido sincronizado entre os seus aparelhos (XEP-0490), como no Gajim e no
+  Conversations: o que você lê no celular deixa de contar como não lido
+  aqui, e o que lê aqui, lá. Mensagens lidas em outro aparelho enquanto o
+  Omajim estava fechado também não entram no aviso de "mensagens novas".
 - Recibos de entrega (XEP-0184): um ✓ ao lado do horário quando o outro
   lado confirma que recebeu. E "digitando…" (XEP-0085) no cabeçalho da
   conversa; o Omajim só avisa que você está digitando para quem também
