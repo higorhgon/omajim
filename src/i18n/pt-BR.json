@@ -705,5 +705,9 @@
   "You're offline, so the message wasn't deleted for everyone.": "Você está offline, então a mensagem não foi apagada para todos.",
   "Couldn't delete the message for everyone: %1": "Não foi possível apagar a mensagem para todos: %1",
   "Also when someone reacts to my messages": "Também quando reagirem às minhas mensagens",
-  "Reacted %1 to “%2”": "Reagiu com %1 a “%2”"
+  "Reacted %1 to “%2”": "Reagiu com %1 a “%2”",
+  "Quick reactions": "Reações rápidas",
+  "In a message's menu, to react in one click. Click one to change it.": "No menu de uma mensagem, para reagir com um clique. Clique numa para trocá-la.",
+  "Change": "Trocar",
+  "Back to the default ones": "Voltar às padrão"
 }

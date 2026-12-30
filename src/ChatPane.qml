@@ -569,7 +569,7 @@ Rectangle {
                     anchors.centerIn: parent
                     spacing: 4
                     Repeater {
-                        model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+                        model: emojis.quickReactions
                         delegate: ToolButton {
                             required property string modelData
                             width: 40

@@ -74,7 +74,9 @@ janela: seus contatos à esquerda e a conversa à direita.
   no WhatsApp Web; no XMPP e no WhatsApp. Quando alguém reage a uma
   mensagem sua, chega uma notificação, como no Gajim ("Reagiu com 👍 a
   “…”"), menos com a conversa aberta na tela, silenciada ou arquivada, ou
-  em Ocupado; desliga nas preferências.
+  em Ocupado; desliga nas preferências. Os emoji de reagir com um clique, no menu da
+  mensagem, você escolhe nas preferências, como no Gajim: até 8, trocando,
+  tirando ou acrescentando.
 - Apagar mensagens (clique direito → "Apagar…", ou "Apagar" com mensagens
   selecionadas), como no WhatsApp: só deste computador, ou, nas suas, para
   todos (XEP-0424 no XMPP; no WhatsApp, até cerca de dois dias e meio

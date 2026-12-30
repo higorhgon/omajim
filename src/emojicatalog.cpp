@@ -186,3 +186,31 @@ QVariantList EmojiCatalog::recent() const {
             items << item(*entry, emoji);
     return items;
 }
+
+QStringList EmojiCatalog::defaultQuickReactions() {
+    return {QStringLiteral("👍"), QStringLiteral("❤️"), QStringLiteral("😂"), QStringLiteral("😮"),
+            QStringLiteral("😢"), QStringLiteral("🙏")};
+}
+
+QStringList EmojiCatalog::quickReactions() const {
+    const QStringList kept = m_settings.value("emoji/quickReactions").toStringList();
+    return kept.isEmpty() ? defaultQuickReactions() : kept;
+}
+
+void EmojiCatalog::setQuickReactions(const QStringList &emojis) {
+    QStringList clean;
+    for (const QString &emoji : emojis) {
+        const QString trimmed = emoji.trimmed();
+        if (!trimmed.isEmpty() && !clean.contains(trimmed) && clean.size() < quickReactionLimit)
+            clean << trimmed;
+    }
+    if (clean.isEmpty() || clean == defaultQuickReactions())
+        m_settings.remove("emoji/quickReactions");
+    else
+        m_settings.setValue("emoji/quickReactions", clean);
+    emit quickReactionsChanged();
+}
+
+void EmojiCatalog::resetQuickReactions() {
+    setQuickReactions({});
+}

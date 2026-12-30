@@ -13,7 +13,31 @@ AppDialog {
     acceptText: qsTr("Save")
     acceptEnabled: android || (awayRow.field.acceptableInput && xaRow.field.acceptableInput)
 
+    // The quick reactions as being changed here, kept on Save.
+    property var quickDraft: []
+    // One in a slot, or added at the end (index -1); one already there
+    // trades places instead of showing twice.
+    function setQuick(index, emoji) {
+        const next = quickDraft.slice()
+        const already = next.indexOf(emoji)
+        if (index < 0) {
+            if (already < 0)
+                next.push(emoji)
+        } else {
+            if (already >= 0)
+                next[already] = next[index]
+            next[index] = emoji
+        }
+        quickDraft = next.slice(0, 8)
+    }
+    function removeQuick(index) {
+        const next = quickDraft.slice()
+        next.splice(index, 1)
+        quickDraft = next
+    }
+
     onAboutToShow: {
+        quickDraft = Array.from(emojis.quickReactions)
         awayRow.field.text = backend.awayMinutes
         xaRow.field.text = backend.xaMinutes
         notificationsBox.checked = backend.notifications
@@ -56,6 +80,7 @@ AppDialog {
         if (!theme.followsOmarchy)
             theme.scheme = schemeChoice.value
         translator.choice = languageChoice.value
+        emojis.quickReactions = dialog.quickDraft
     }
 
     component Section: Label {
@@ -328,6 +353,73 @@ AppDialog {
                 text: qsTr("Show previews of links (from contacts and rooms only)")
             }
 
+            Section { text: qsTr("Quick reactions").toUpperCase() }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("In a message's menu, to react in one click. Click one to change it.")
+                color: dialog.ui.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Flow {
+                objectName: "quickReactions"
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: dialog.quickDraft
+                    delegate: Item {
+                        id: quickSlot
+                        required property string modelData
+                        required property int index
+                        width: 40
+                        height: 40
+                        HoverHandler { id: quickHover }
+                        ToolButton {
+                            id: quickButton
+                            anchors.fill: parent
+                            text: quickSlot.modelData
+                            font.pixelSize: 20
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Change")
+                            background: Rectangle {
+                                radius: Math.min(6, theme.radius)
+                                color: quickButton.hovered ? dialog.ui.hover : "transparent"
+                                border.color: dialog.ui.border
+                            }
+                            onClicked: reactionPicker.openAt(quickButton, emoji => dialog.setQuick(quickSlot.index, emoji))
+                        }
+                        // Taken out with the corner's ×; one at least stays.
+                        IconButton {
+                            visible: (quickHover.hovered || dialog.android) && dialog.quickDraft.length > 1
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: -6
+                            implicitWidth: 18
+                            implicitHeight: 18
+                            iconName: "close"
+                            description: qsTr("Remove")
+                            onClicked: dialog.removeQuick(quickSlot.index)
+                        }
+                    }
+                }
+                IconButton {
+                    id: addQuick
+                    visible: dialog.quickDraft.length < 8
+                    implicitWidth: 40
+                    implicitHeight: 40
+                    iconName: "plus"
+                    description: qsTr("Add a reaction")
+                    onClicked: reactionPicker.openAt(addQuick, emoji => dialog.setQuick(-1, emoji))
+                }
+            }
+            AppButton {
+                flat: true
+                implicitHeight: 30
+                visible: dialog.quickDraft.join(" ") !== emojis.defaultReactions().join(" ")
+                text: qsTr("Back to the default ones")
+                onClicked: dialog.quickDraft = Array.from(emojis.defaultReactions())
+            }
+
             Section { text: qsTr("Auto-download media").toUpperCase() }
             AppCheckBox {
                 id: autoDownloadImagesBox
@@ -342,5 +434,11 @@ AppDialog {
                 text: qsTr("Download videos automatically")
             }
         }
+    }
+
+    // Opened over the dialog, from its emoji.
+    EmojiPicker {
+        id: reactionPicker
+        parent: Overlay.overlay
     }
 }

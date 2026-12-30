@@ -3399,6 +3399,71 @@ private slots:
 
 #endif
 
+    void quickReactionsAreChosenInThePreferences() {
+        QTemporaryDir dir;
+        const QString settings = dir.filePath("config/omajim.conf");
+        {
+            EmojiCatalog catalog(settings, QFINDTESTDATA("../src/emoji.tsv"));
+            QCOMPARE(catalog.quickReactions(), EmojiCatalog::defaultQuickReactions());
+            // No repeats or blanks, and no more than the limit.
+            catalog.setQuickReactions({"🔥", " ", "🔥", "👀", "1", "2", "3", "4", "5", "6", "7"});
+            QCOMPARE(catalog.quickReactions(), (QStringList{"🔥", "👀", "1", "2", "3", "4", "5", "6"}));
+        }
+        {
+            // Kept for the next start; none means the default ones.
+            EmojiCatalog catalog(settings, QFINDTESTDATA("../src/emoji.tsv"));
+            QCOMPARE(catalog.quickReactions().first(), QString("🔥"));
+            catalog.setQuickReactions({});
+            QCOMPARE(catalog.quickReactions(), EmojiCatalog::defaultQuickReactions());
+        }
+
+        // The preferences show them, change one, and keep it on Save.
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        Theme theme({}, nullptr, {}, settings);
+        Translator translator;
+        EmojiCatalog emojis(settings, QFINDTESTDATA("../src/emoji.tsv"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("emojis", &emojis);
+        const QString srcDir = QFINDTESTDATA("../src");
+        QVERIFY(!srcDir.isEmpty());
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    width: 700; height: 900; visible: true
+    QtObject { id: updater; property bool supported: false; property bool enabled: false }
+    QtObject { id: tray; property bool available: false; property var iconColor }
+    PreferencesDialog { objectName: "preferences" }
+}
+)", QUrl::fromLocalFile(srcDir + QStringLiteral("/TestHost.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QObject *dialog = root->findChild<QObject *>("preferences");
+        QVERIFY(dialog);
+        QMetaObject::invokeMethod(dialog, "open");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("quickDraft").toStringList(), EmojiCatalog::defaultQuickReactions());
+        auto *flow = root->findChild<QQuickItem *>("quickReactions");
+        QVERIFY(flow);
+        // Six emoji, the Repeater and the add button.
+        QTRY_COMPARE(flow->childItems().size(), 8);
+
+        // One already there trades places; a new one goes at the end.
+        QMetaObject::invokeMethod(dialog, "setQuick", Q_ARG(QVariant, 0), Q_ARG(QVariant, QStringLiteral("😂")));
+        QCOMPARE(dialog->property("quickDraft").toStringList().mid(0, 3), (QStringList{"😂", "❤️", "👍"}));
+        QMetaObject::invokeMethod(dialog, "setQuick", Q_ARG(QVariant, -1), Q_ARG(QVariant, QStringLiteral("🔥")));
+        QMetaObject::invokeMethod(dialog, "removeQuick", Q_ARG(QVariant, 1));
+        QMetaObject::invokeMethod(dialog, "accept");
+        QCOMPARE(emojis.quickReactions(), (QStringList{"😂", "👍", "😮", "😢", "🙏", "🔥"}));
+    }
+
     void emojiCatalogFindsTonesAndRemembers() {
         QTemporaryDir dir;
         const QString settings = dir.filePath("omajim.conf");
