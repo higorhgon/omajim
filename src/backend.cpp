@@ -40,6 +40,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QTimeZone>
 #include <QUuid>
 
 #include <QXmppAuthenticationError.h>
@@ -5578,19 +5579,71 @@ void Backend::setIdleLevel(int level) {
     applyStatus(level >= 2 ? "xa" : "away", QString(), false);
 }
 
+bool Backend::writtenBy(const HistoryEntry &entry, const QStringList &names) const {
+    QStringList candidates;
+    if (entry.outgoing)
+        candidates << tr("You") << QStringLiteral("me") << QStringLiteral("eu") << QXmppUtils::jidToUser(m_jid)
+                   << m_ownNickname << entry.sender;
+    else if (!entry.sender.isEmpty())
+        candidates << senderDisplayName(entry.sender) << entry.sender;
+    else
+        candidates << m_contacts.nameOf(entry.peer) << entry.peer;
+    for (const QString &name : names) {
+        const QString wanted = History::fold(name);
+        for (const QString &candidate : std::as_const(candidates))
+            if (!candidate.isEmpty() && History::fold(candidate).contains(wanted))
+                return true;
+    }
+    return false;
+}
+
+QString Backend::searchWords(const QString &text) const {
+    return SearchQuery::parse(text).text;
+}
+
 QVariantList Backend::searchConversation(const QString &text) const {
     QVariantList ids;
     if (m_currentChat.isEmpty())
         return ids;
-    const auto found = m_history.search(m_currentChat, text);
-    for (qint64 id : found)
-        ids << id;
+    const SearchQuery query = SearchQuery::parse(text);
+    const auto found = m_history.find(m_currentChat, query,
+                                      [this, &query](const HistoryEntry &entry) { return writtenBy(entry, query.from); },
+                                      false);
+    for (const HistoryEntry &entry : found)
+        ids << entry.id;
     return ids;
+}
+
+QVariantList Backend::daysWithMessages(int year, int month) const {
+    QVariantList days;
+    const QDate first(year, month, 1);
+    if (m_currentChat.isEmpty() || !first.isValid())
+        return days;
+    const QDateTime from = QDateTime(first, QTime(0, 0), QTimeZone::LocalTime).toUTC();
+    const QDateTime to = QDateTime(first.addMonths(1), QTime(0, 0), QTimeZone::LocalTime).toUTC();
+    QSet<int> seen;
+    for (const QDateTime &stamp : m_history.stampsBetween(m_currentChat, from, to))
+        seen.insert(stamp.toLocalTime().date().day());
+    QList<int> sorted(seen.cbegin(), seen.cend());
+    std::sort(sorted.begin(), sorted.end());
+    for (int day : sorted)
+        days << day;
+    return days;
+}
+
+qint64 Backend::firstMessageFrom(int year, int month, int day) const {
+    const QDate date(year, month, day);
+    if (m_currentChat.isEmpty() || !date.isValid())
+        return 0;
+    return m_history.firstFrom(m_currentChat, QDateTime(date, QTime(0, 0), QTimeZone::LocalTime).toUTC());
 }
 
 QVariantList Backend::searchAll(const QString &text) const {
     QVariantList hits;
-    const auto found = m_history.searchAll(text);
+    const SearchQuery query = SearchQuery::parse(text);
+    const auto found = m_history.find({}, query,
+                                      [this, &query](const HistoryEntry &entry) { return writtenBy(entry, query.from); },
+                                      true, 200);
     for (const HistoryEntry &entry : found) {
         const QString peerName = m_contacts.nameOf(entry.peer);
         const QDateTime local = entry.stamp.toLocalTime();

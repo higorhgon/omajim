@@ -26,6 +26,7 @@ HEADERS += \
     ../src/notifier.h \
     ../src/richtext.h \
     ../src/rosterstore.h \
+    ../src/searchquery.h \
     ../src/secretstore.h \
     ../src/smileys.h \
     ../src/loginlink.h \
@@ -55,6 +56,7 @@ SOURCES += \
     ../src/messagemodel.cpp \
     ../src/richtext.cpp \
     ../src/rosterstore.cpp \
+    ../src/searchquery.cpp \
     ../src/smileys.cpp \
     ../src/loginlink.cpp \
     ../src/textformat.cpp \

@@ -31,6 +31,8 @@
         <file alias="RoomPanel.qml">RoomPanel.qml</file>
         <file alias="RoomSettingsDialog.qml">RoomSettingsDialog.qml</file>
         <file alias="SearchPanel.qml">SearchPanel.qml</file>
+        <file alias="SearchFilters.qml">SearchFilters.qml</file>
+        <file alias="HistoryCalendar.qml">HistoryCalendar.qml</file>
         <file alias="SmoothWheel.qml">SmoothWheel.qml</file>
         <file alias="HintLayer.qml">HintLayer.qml</file>
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>

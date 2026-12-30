@@ -10,6 +10,8 @@ Rectangle {
     property bool open: false
     property var hits: []
     readonly property string query: (field.text + field.preeditText).trim()
+    // What's highlighted in the results: the words, not the filters.
+    readonly property string words: backend.searchWords(query)
 
     signal resultChosen(string peer, var messageId, string term)
 
@@ -149,6 +151,10 @@ Rectangle {
                 font.pixelSize: 12
             }
 
+            SearchFilters {
+                field: field
+            }
+
             IconButton {
                 iconName: "close"
                 description: qsTr("Close the search (Esc)")
@@ -167,7 +173,7 @@ Rectangle {
             implicitHeight: 36
             leftPadding: 34
             rightPadding: text !== "" ? 34 : 12
-            placeholderText: qsTr("Search all conversations")
+            placeholderText: qsTr("Search all conversations (from:, during:…)")
             inputMethodHints: Qt.platform.os === "android" ? Qt.ImhNoPredictiveText : Qt.ImhNone
             onTextChanged: searchDelay.restart()
             onPreeditTextChanged: searchDelay.restart()
@@ -308,7 +314,7 @@ Rectangle {
                         Label {
                             Layout.fillWidth: true
                             textFormat: Text.StyledText
-                            text: panel.snippetHtml(row.modelData.body, panel.query)
+                            text: panel.snippetHtml(row.modelData.body, panel.words)
                             color: panel.ui.foreground
                             opacity: 0.9
                             font.pixelSize: 12

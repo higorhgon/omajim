@@ -1,5 +1,9 @@
 #pragma once
 
+#include "searchquery.h"
+
+#include <functional>
+
 #include <QDateTime>
 #include <QHash>
 #include <QList>
@@ -167,6 +171,20 @@ public:
     // The text lines across every conversation that contain a search, newest
     // first, ignoring case and accents.
     QList<HistoryEntry> searchAll(const QString &needle, int limit = 200) const;
+    // Lines of a conversation, or of all with no peer, that a search with
+    // filters finds: its words in the text or a file's name (only files,
+    // with has:file), a link with has:link, in its time span. Whoever wrote each
+    // is checked with the given test, since names live elsewhere. Oldest or
+    // newest first, up to a limit (0 for all).
+    QList<HistoryEntry> find(const QString &peer, const SearchQuery &query,
+                             const std::function<bool(const HistoryEntry &)> &fromMatches,
+                             bool newestFirst, int limit = 0) const;
+    // When a conversation's lines were written in a span, for the calendar.
+    QList<QDateTime> stampsBetween(const QString &peer, const QDateTime &from, const QDateTime &to) const;
+    // The first line of a conversation from a moment on; id 0 if none.
+    qint64 firstFrom(const QString &peer, const QDateTime &from) const;
+    // Lower case, without accents: how searches compare.
+    static QString fold(const QString &text);
     // Every line from a moment on, oldest first, to show an older match.
     QList<HistoryEntry> since(const QString &peer, const QDateTime &stamp) const;
     HistoryEntry byId(qint64 id) const;
