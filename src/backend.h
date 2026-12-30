@@ -24,6 +24,7 @@
 #include "avatarstore.h"
 #include "contactmodel.h"
 #include "history.h"
+#include "linkpreview.h"
 #include "messagemodel.h"
 #include "smileys.h"
 
@@ -78,6 +79,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool soundOnMessage READ soundOnMessage WRITE setSoundOnMessage NOTIFY soundOnMessageChanged)
     Q_PROPERTY(bool openOnMessage READ openOnMessage WRITE setOpenOnMessage NOTIFY openOnMessageChanged)
     Q_PROPERTY(bool textSmileys READ textSmileys WRITE setTextSmileys NOTIFY textSmileysChanged)
+    // A card with the title and picture of the page a message links to.
+    Q_PROPERTY(bool linkPreviews READ linkPreviews WRITE setLinkPreviews NOTIFY linkPreviewsChanged)
     Q_PROPERTY(bool autoDownloadImages READ autoDownloadImages WRITE setAutoDownloadImages NOTIFY autoDownloadChanged)
     Q_PROPERTY(bool autoDownloadVideos READ autoDownloadVideos WRITE setAutoDownloadVideos NOTIFY autoDownloadChanged)
     Q_PROPERTY(QString closeAction READ closeAction WRITE setCloseAction NOTIFY closeActionChanged)
@@ -178,6 +181,8 @@ public:
     void setOpenOnMessage(bool on);
     bool textSmileys() const;
     void setTextSmileys(bool on);
+    bool linkPreviews() const;
+    void setLinkPreviews(bool on);
     bool autoDownloadImages() const;
     void setAutoDownloadImages(bool on);
     bool autoDownloadVideos() const;
@@ -490,6 +495,7 @@ signals:
     void soundOnMessageChanged();
     void openOnMessageChanged();
     void textSmileysChanged();
+    void linkPreviewsChanged();
     void autoDownloadChanged();
     void closeActionChanged();
     void dateFormatChanged();
@@ -695,6 +701,14 @@ private:
     void ensurePreview(const HistoryEntry &entry);
     void showPreview(qint64 id, const QString &path);
     QString previewPath(const QString &url) const;
+    // The card for a text line's link, from the cache; a page from a known
+    // contact or room is fetched for it (WhatsApp's come with the message).
+    void ensureLinkPreview(const HistoryEntry &entry);
+    // Where a link's card is kept: <base>.json, and its picture <base>.jpg.
+    QString linkPreviewBase(const QString &link) const;
+    void fetchLinkPreview(const QString &link);
+    void fetchLinkPreviewImage(const QString &link, const LinkPreview::Info &info);
+    void saveLinkPreview(const QString &link, LinkPreview::Info info, const QImage &image);
     void finishTransfer(qint64 id);
     QList<QSslCertificate> trustedCertificates() const;
     QString downloadDirectory() const;
@@ -746,6 +760,10 @@ private:
     QHash<qint64, std::shared_ptr<QXmppHttpUpload>> m_uploadJobs;
     QHash<qint64, QNetworkReply *> m_downloads;
     QHash<QString, QNetworkReply *> m_previewDownloads;
+    // Links whose page is being fetched for a card, with the lines waiting
+    // for it, and those that failed this session, not to try them again.
+    QHash<QString, QList<qint64>> m_linkPreviewWaiting;
+    QSet<QString> m_linkPreviewFailed;
     // Contacts in the roster, cached or from the server: whose links are
     // fetched for previews.
     QSet<QString> m_knownContacts;

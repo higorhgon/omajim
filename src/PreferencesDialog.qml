@@ -20,6 +20,7 @@ AppDialog {
         soundOnMessageBox.checked = backend.soundOnMessage
         openOnMessageBox.checked = backend.openOnMessage
         textSmileysBox.checked = backend.textSmileys
+        linkPreviewsBox.checked = backend.linkPreviews
         readMarkersBox.checked = backend.sendReadMarkers
         autoDownloadImagesBox.checked = backend.autoDownloadImages
         autoDownloadVideosBox.checked = backend.autoDownloadVideos
@@ -40,6 +41,7 @@ AppDialog {
         backend.soundOnMessage = soundOnMessageBox.checked
         backend.openOnMessage = openOnMessageBox.checked
         backend.textSmileys = textSmileysBox.checked
+        backend.linkPreviews = linkPreviewsBox.checked
         backend.sendReadMarkers = readMarkersBox.checked
         backend.autoDownloadImages = autoDownloadImagesBox.checked
         backend.autoDownloadVideos = autoDownloadVideosBox.checked
@@ -309,6 +311,12 @@ AppDialog {
                 Layout.leftMargin: -6
                 Layout.fillWidth: true
                 text: qsTr("Show text smileys like :) and :beer: as emoji")
+            }
+            AppCheckBox {
+                id: linkPreviewsBox
+                Layout.leftMargin: -6
+                Layout.fillWidth: true
+                text: qsTr("Show previews of links (from contacts and rooms only)")
             }
 
             Section { text: qsTr("Auto-download media").toUpperCase() }

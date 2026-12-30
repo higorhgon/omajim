@@ -358,6 +358,8 @@ enum OutEvent {
         media: Option<MediaInfo>,
         #[serde(skip_serializing_if = "Option::is_none")]
         card_json: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        link: Option<LinkInfo>,
         history: bool,
     },
     MessageSent {
@@ -569,7 +571,19 @@ struct BatchMessage {
     media: Option<MediaInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     card_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<LinkInfo>,
     history: bool,
+}
+
+// The card the sender's phone made for the link in a text message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LinkInfo {
+    url: String,
+    title: String,
+    description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thumbnail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2830,6 +2844,7 @@ impl Worker {
             reply_id: None,
             media: None,
             card_json,
+            link: None,
             history: already_read,
         });
     }
@@ -3005,6 +3020,7 @@ impl Worker {
                         reply_id: None,
                         media: None,
                         card_json: Some("{\"type\":\"revoked\"}".to_owned()),
+                        link: None,
                         history: true,
                     });
                     continue;
@@ -3104,6 +3120,7 @@ impl Worker {
                         reply_id,
                         media,
                         card_json,
+                        link: extract_link(message),
                         history: true,
                     });
                 }
@@ -3387,6 +3404,7 @@ impl Worker {
             reply_id,
             media,
             card_json,
+            link: extract_link(message),
             history,
         });
     }
@@ -3420,6 +3438,22 @@ fn format_contact_card(display_name: Option<&str>, vcard: Option<&str>) -> Strin
     } else {
         format!("👤 {name}\n{}", phones.join("\n"))
     }
+}
+
+fn extract_link(msg: &wa::Message) -> Option<LinkInfo> {
+    let ext = msg.extended_text_message.as_option()?;
+    let url = ext.matched_text.as_deref().map(str::trim).filter(|u| !u.is_empty())?;
+    let title = ext.title.as_deref().map(str::trim).unwrap_or("");
+    let description = ext.description.as_deref().map(str::trim).unwrap_or("");
+    if title.is_empty() && description.is_empty() {
+        return None;
+    }
+    Some(LinkInfo {
+        url: url.to_owned(),
+        title: title.to_owned(),
+        description: description.to_owned(),
+        thumbnail: b64(ext.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty())),
+    })
 }
 
 fn extract_text(msg: &wa::Message) -> String {

@@ -611,6 +611,23 @@ void Backend::handleWhatsAppMessage(const QVariantMap &msg) {
     const QVariantMap media = msg.value(QStringLiteral("media")).toMap();
     const QString cardJson = msg.value(QStringLiteral("card_json")).toString();
 
+    // The card the sender's phone made for the link, kept as ours would be,
+    // under the link as the conversation finds it in the text.
+    const QVariantMap link = msg.value(QStringLiteral("link")).toMap();
+    const QString linked = link.isEmpty() || !media.isEmpty() ? QString() : LinkPreview::firstWebLink(body);
+    if (!linked.isEmpty() && !QFileInfo::exists(linkPreviewBase(linked) + QStringLiteral(".json"))) {
+        LinkPreview::Info info;
+        info.url = linked;
+        info.title = link.value(QStringLiteral("title")).toString().simplified();
+        info.description = link.value(QStringLiteral("description")).toString().simplified();
+        info.site = QUrl(linked).host();
+        if (info.site.startsWith(QLatin1String("www.")))
+            info.site = info.site.mid(4);
+        QImage thumbnail;
+        thumbnail.loadFromData(QByteArray::fromBase64(link.value(QStringLiteral("thumbnail")).toString().toLatin1()));
+        saveLinkPreview(linked, info, thumbnail);
+    }
+
     m_knownContacts.insert(chat);
     if (isGroup) {
         if (!m_rooms.contains(chat)) {
@@ -1005,8 +1022,10 @@ void Backend::handleWhatsAppMessageEdited(const QString &chat, const QString &id
     if (target.id == 0)
         return;
     m_history.applyCorrection(target.id, body, id);
-    if (bare == m_currentChat)
+    if (bare == m_currentChat) {
         m_messages.applyCorrection(target.id, body);
+        ensureLinkPreview(m_messages.entry(target.id));
+    }
 }
 
 void Backend::handleWhatsAppMessageRevoked(const QString &chat, const QString &id) {
