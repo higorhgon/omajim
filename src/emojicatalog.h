@@ -13,6 +13,9 @@
 class EmojiCatalog : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList recent READ recent NOTIFY recentChanged)
+    // The emoji a line's menu offers to react with in one click, as Gajim
+    // lets one choose; the default ones until changed.
+    Q_PROPERTY(QStringList quickReactions READ quickReactions WRITE setQuickReactions NOTIFY quickReactionsChanged)
 
 public:
     // The recent ones are kept in the settings file.
@@ -21,6 +24,8 @@ public:
 
     static constexpr int sectionCount = 8;
     static constexpr int recentLimit = 30;
+    static constexpr int quickReactionLimit = 8;
+    static QStringList defaultQuickReactions();
 
     // Each emoji as {emoji, name, localName, toned}: toned when it takes a
     // skin tone.
@@ -34,9 +39,15 @@ public:
     // Puts an emoji first among the recent ones.
     Q_INVOKABLE void use(const QString &emoji);
     QVariantList recent() const;
+    QStringList quickReactions() const;
+    // Kept without repeats or blanks, up to the limit; none, the default.
+    void setQuickReactions(const QStringList &emojis);
+    Q_INVOKABLE void resetQuickReactions();
+    Q_INVOKABLE QStringList defaultReactions() const { return defaultQuickReactions(); }
 
 signals:
     void recentChanged();
+    void quickReactionsChanged();
 
 private:
     struct Entry {

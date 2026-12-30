@@ -2976,7 +2976,7 @@ Item {
         active: false
         sourceComponent: AppMenu {
             id: lineMenu
-            readonly property var quick: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+            readonly property var quick: emojis.quickReactions
             // Ours, text, and recent enough; asked as it opens, since it expires.
             property bool editable: false
             // Custom smileys in it, with their picture here, not ours yet.
