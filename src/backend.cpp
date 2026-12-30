@@ -60,6 +60,8 @@
 #include <QXmppMucManagerV2.h>
 #include <QXmppPepBookmarkManager.h>
 #include <QXmppPubSubBaseItem.h>
+#include <QXmppPubSubEvent.h>
+#include <QXmppPubSubEventHandler.h>
 #include <QXmppPubSubManager.h>
 #include <QXmppPubSubNodeConfig.h>
 #include <QXmppPingIq.h>
@@ -169,6 +171,71 @@ struct SyncedSticker {
     QString cid;
     QString url;
     QByteArray inlineData;
+};
+
+// Message Displayed Synchronization (XEP-0490): how far each chat was read,
+// one item per chat in a node of our own, so our other devices (Gajim,
+// Conversations…) stop counting what was read here, and we what was read
+// there.
+const QString DisplayedPepNode = QStringLiteral("urn:xmpp:mds:displayed:0");
+const QString StanzaIdNamespace = QStringLiteral("urn:xmpp:sid:0");
+
+// <item id='chat'><displayed><stanza-id id='…' by='…'/></displayed></item>
+class DisplayedPubSubItem : public QXmppPubSubBaseItem {
+public:
+    QString stanzaId;
+    QString by;
+
+    static bool isItem(const QDomElement &element) {
+        return QXmppPubSubBaseItem::isItem(element, [](const QDomElement &payload) {
+            return payload.tagName() == QLatin1String("displayed") && payload.namespaceURI() == DisplayedPepNode;
+        });
+    }
+
+protected:
+    void parsePayload(const QDomElement &payload) override {
+        for (QDomElement el = payload.firstChildElement(QStringLiteral("stanza-id")); !el.isNull();
+             el = el.nextSiblingElement(QStringLiteral("stanza-id"))) {
+            if (el.namespaceURI() != StanzaIdNamespace)
+                continue;
+            stanzaId = el.attribute(QStringLiteral("id"));
+            by = el.attribute(QStringLiteral("by"));
+            return;
+        }
+    }
+
+    void serializePayload(QXmlStreamWriter *writer) const override {
+        writer->writeStartElement(QStringLiteral("displayed"));
+        writer->writeDefaultNamespace(DisplayedPepNode);
+        writer->writeStartElement(QStringLiteral("stanza-id"));
+        writer->writeDefaultNamespace(StanzaIdNamespace);
+        writer->writeAttribute(QStringLiteral("id"), stanzaId);
+        writer->writeAttribute(QStringLiteral("by"), by);
+        writer->writeEndElement();
+        writer->writeEndElement();
+    }
+};
+
+// Asks for the node's news in our capabilities (+notify) and hands each
+// chat's new place over as it comes.
+class DisplayedSync : public QXmppClientExtension, public QXmppPubSubEventHandler {
+public:
+    std::function<void(const QString &service, const QString &chat, const QString &stanzaId)> onDisplayed;
+
+    QStringList discoveryFeatures() const override { return {DisplayedPepNode + QStringLiteral("+notify")}; }
+
+    bool handlePubSubEvent(const QDomElement &element, const QString &service, const QString &node) override {
+        if (node != DisplayedPepNode)
+            return false;
+        if (!QXmppPubSubEvent<DisplayedPubSubItem>::isPubSubEvent(element))
+            return true;
+        QXmppPubSubEvent<DisplayedPubSubItem> event;
+        event.parse(element);
+        for (const DisplayedPubSubItem &item : event.items())
+            if (onDisplayed && !item.id().isEmpty() && !item.stanzaId.isEmpty())
+                onDisplayed(service, item.id(), item.stanzaId);
+        return true;
+    }
 };
 
 // Armazena toda a lista de figurinhas em um único item PEP (id="current"),
@@ -303,6 +370,21 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
     // Group chats (XEP-0045), and the rooms kept as bookmarks on the server
     // (XEP-0402), which needs PubSub underneath.
     m_pubsub = m_client->addNewExtension<QXmppPubSubManager>();
+    auto *displayed = m_client->addNewExtension<DisplayedSync>();
+    displayed->onDisplayed = [this](const QString &service, const QString &chat, const QString &stanzaId) {
+        // Only our own account's node says what we read.
+        if (QXmppUtils::jidToBareJid(service).toLower() == m_jid)
+            applyDisplayed(normalizedJid(chat), stanzaId);
+    };
+    m_displayedTimer = new QTimer(this);
+    m_displayedTimer->setSingleShot(true);
+    // Read a while, then told: a burst of lines is one publish.
+    m_displayedTimer->setInterval(2000);
+    connect(m_displayedTimer, &QTimer::timeout, this, [this] {
+        const QSet<QString> chats = std::exchange(m_displayedQueue, {});
+        for (const QString &chat : chats)
+            publishDisplayed(chat);
+    });
     m_bookmarks = m_client->addNewExtension<QXmppPepBookmarkManager>();
     m_muc = m_client->addNewExtension<QXmppMucManagerV2>();
     auto loadBookmarks = [this](const QList<QXmppMucBookmark> &bookmarks) {
@@ -1155,6 +1237,10 @@ void Backend::leaveAccount() {
     m_typing.clear();
     m_chatStatePeers.clear();
     m_markable.clear();
+    m_displayedQueue.clear();
+    m_displayedPublished.clear();
+    m_displayedPending.clear();
+    m_displayedUntil.clear();
     m_sending.clear();
     m_fetchingAvatars.clear();
     m_proxy.clear();
@@ -1975,11 +2061,16 @@ qint64 Backend::addEntry(HistoryEntry &entry, Delivery delivery) {
             m_messages.append(entry);
             ensurePreview(entry);
             decorate(entry);
+            if (m_windowActive && !isWhatsApp() && m_client->isAuthenticated())
+                queueDisplayed(entry.peer);
         }
         else
             m_reloadCurrentChat = true;
     }
 
+    // Read on another device already: nothing new here.
+    if (!isWhatsApp() && readElsewhere(entry))
+        return entry.id;
     if (entry.outgoing || delivery == Delivery::ArchivedSilently)
         return entry.id;
     if (entry.peer != m_currentChat || !m_windowActive) {
@@ -2131,6 +2222,8 @@ void Backend::syncArchive(bool firstPage) {
                 if (!firstPage && !last.isEmpty()) {
                     m_settings.remove(key);
                     syncArchive(true);
+                } else {
+                    fetchDisplayed();
                 }
                 return;
             }
@@ -2239,10 +2332,121 @@ void Backend::finishArchiveSync() {
     if (m_reloadCurrentChat && !m_currentChat.isEmpty())
         m_messages.reset(m_history.recent(m_currentChat, HistoryLimit));
     m_reloadCurrentChat = false;
-    if (m_archivedUnread > 0 && m_notifier && m_status != "dnd" && notifications())
-        notify(QStringLiteral("archive"), QStringLiteral("Omajim"),
-                           tr("%n new messages while you were away", "", m_archivedUnread));
-    m_archivedUnread = 0;
+    // What was read on another device meanwhile isn't news.
+    const QString account = m_jid;
+    fetchDisplayed([this, account] {
+        if (account != m_jid)
+            return;
+        if (m_archivedUnread > 0 && m_notifier && m_status != "dnd" && notifications())
+            notify(QStringLiteral("archive"), QStringLiteral("Omajim"),
+                   tr("%n new messages while you were away", "", m_archivedUnread));
+        m_archivedUnread = 0;
+    });
+}
+
+void Backend::fetchDisplayed(std::function<void()> done) {
+    if (!m_pubsub || !m_client->isAuthenticated()) {
+        if (done)
+            done();
+        return;
+    }
+    m_pubsub->requestItems<DisplayedPubSubItem>(m_jid, DisplayedPepNode).then(this, [this, done](auto result) {
+        if (const auto *items = std::get_if<QXmppPubSubManager::Items<DisplayedPubSubItem>>(&result)) {
+            for (const DisplayedPubSubItem &item : items->items)
+                if (!item.id().isEmpty() && !item.stanzaId.isEmpty())
+                    applyDisplayed(normalizedJid(item.id()), item.stanzaId);
+        }
+        if (done)
+            done();
+    });
+}
+
+int Backend::applyDisplayed(const QString &chat, const QString &stanzaId) {
+    if (chat.isEmpty() || stanzaId.isEmpty() || isWhatsApp())
+        return 0;
+    m_displayedPublished.insert(chat, stanzaId);
+    const HistoryEntry line = m_history.findByAnyId(chat, stanzaId);
+    if (line.id == 0) {
+        // Not here yet: when it comes, what's before it is read.
+        m_displayedPending.insert(chat, stanzaId);
+        return 0;
+    }
+    m_displayedPending.remove(chat);
+    if (!m_displayedUntil.contains(chat) || m_displayedUntil.value(chat) < line.stamp)
+        m_displayedUntil.insert(chat, line.stamp);
+    const int unread = m_contacts.contact(chat).unread;
+    const int left = m_history.incomingAfter(chat, line);
+    if (left >= unread)
+        return 0;
+    m_contacts.setUnread(chat, left);
+    m_history.setUnread(chat, left);
+    const bool quiet = m_contacts.isMuted(chat) || m_contacts.isArchived(chat);
+    if (!quiet)
+        m_archivedUnread = std::max(0, m_archivedUnread - (unread - left));
+    trace(QStringLiteral("displayed elsewhere: %1, %2 left unread").arg(chat).arg(left));
+    return unread - left;
+}
+
+bool Backend::readElsewhere(const HistoryEntry &entry) {
+    const QString pending = m_displayedPending.value(entry.peer);
+    if (!pending.isEmpty() && (pending == entry.archiveId || pending == entry.xmppId)) {
+        // The line read elsewhere, just come: it and all before it.
+        m_displayedPending.remove(entry.peer);
+        m_displayedUntil.insert(entry.peer, entry.stamp);
+        const int unread = m_contacts.contact(entry.peer).unread;
+        if (unread > 0) {
+            m_contacts.setUnread(entry.peer, 0);
+            m_history.setUnread(entry.peer, 0);
+            if (!m_contacts.isMuted(entry.peer) && !m_contacts.isArchived(entry.peer))
+                m_archivedUnread = std::max(0, m_archivedUnread - unread);
+        }
+        return true;
+    }
+    // Strictly older: one of the same moment may be new, and is better
+    // shown as unread than missed.
+    const auto until = m_displayedUntil.constFind(entry.peer);
+    return until != m_displayedUntil.cend() && entry.stamp < *until;
+}
+
+void Backend::queueDisplayed(const QString &chat) {
+    if (chat.isEmpty() || isWhatsApp())
+        return;
+    m_displayedQueue.insert(chat);
+    m_displayedTimer->start();
+}
+
+void Backend::publishDisplayed(const QString &chat) {
+    if (!m_pubsub || !m_client->isAuthenticated() || isWhatsApp())
+        return;
+    const QString stanzaId = m_history.lastArchiveId(chat);
+    if (stanzaId.isEmpty() || m_displayedPublished.value(chat) == stanzaId)
+        return;
+    m_displayedPublished.insert(chat, stanzaId);
+    const HistoryEntry line = m_history.findByAnyId(chat, stanzaId);
+    if (line.id != 0)
+        m_displayedUntil.insert(chat, std::max(m_displayedUntil.value(chat), line.stamp));
+    DisplayedPubSubItem item;
+    item.setId(chat);
+    item.stanzaId = stanzaId;
+    // A room's ids are the room's; ours are our server's.
+    item.by = m_rooms.contains(chat) ? chat : m_jid;
+    QXmppPubSubPublishOptions options;
+    options.setPersistItems(true);
+    options.setMaxItems(QXmppPubSubNodeConfig::Max());
+    options.setSendLastItem(QXmppPubSubNodeConfig::SendLastItemType::Never);
+    options.setAccessModel(QXmppPubSubNodeConfig::Allowlist);
+    m_pubsub->publishOwnPepItem(DisplayedPepNode, item, options).then(this, [this, item](auto result) {
+        const auto *error = std::get_if<QXmppError>(&result);
+        if (!error)
+            return;
+        // A node another client made with other options refuses ours;
+        // its own still keep the items.
+        trace("displayed: publishing with options for " + item.id() + " failed: " + error->description);
+        m_pubsub->publishOwnPepItem(DisplayedPepNode, item).then(this, [this, item](auto retry) {
+            if (const auto *again = std::get_if<QXmppError>(&retry))
+                trace("displayed: couldn't publish for " + item.id() + ": " + again->description);
+        });
+    });
 }
 
 void Backend::openChat(const QString &jid) {
@@ -2535,6 +2739,7 @@ void Backend::markRead(const QString &peer) {
     // Seen: the conversation on screen, the window in front.
     if (peer != m_currentChat || !m_windowActive || !m_client->isAuthenticated())
         return;
+    queueDisplayed(peer);
     const QString id = m_markable.take(peer);
     if (id.isEmpty() || !sendReadMarkers())
         return;

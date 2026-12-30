@@ -155,6 +155,11 @@ public:
     // A line by its own id or the server's (rooms answer and react to the
     // latter); id 0 when it isn't here.
     HistoryEntry findByAnyId(const QString &peer, const QString &id) const;
+    // The server's id (XEP-0359) of a chat's newest line that has one, for
+    // telling our other devices how far it was read (XEP-0490).
+    QString lastArchiveId(const QString &peer) const;
+    // How many of their lines came after a line of a chat.
+    int incomingAfter(const QString &peer, const HistoryEntry &line) const;
     QList<Reaction> reactions(const QString &peer, const QString &messageId) const;
     void setReaction(const QString &peer, const QString &messageId, const QString &sender, const QStringList &emojis);
 

@@ -612,6 +612,17 @@ private:
     bool ingest(const QXmppMessage &message, Delivery delivery);
     void syncArchive(bool firstPage);
     void finishArchiveSync();
+    // Message Displayed Synchronization (XEP-0490): how far each chat was
+    // read on our devices. Fetched after the archive's catch-up, so what was
+    // read elsewhere neither counts as unread nor is announced.
+    void fetchDisplayed(std::function<void()> done = {});
+    // Another device read up to that line: what's before it isn't unread
+    // here either. Returns how many stopped being unread.
+    int applyDisplayed(const QString &chat, const QString &stanzaId);
+    // Whether a line just added was read elsewhere already.
+    bool readElsewhere(const HistoryEntry &entry);
+    void queueDisplayed(const QString &chat);
+    void publishDisplayed(const QString &chat);
     void handleChatState(const QString &peer, int state);
     void sendChatState(int state);
 
@@ -798,6 +809,13 @@ private:
     QSet<QString> m_chatStatePeers;
     QTimer *m_typingExpiry = nullptr;
     QTimer *m_pauseTimer = nullptr;
+    QTimer *m_displayedTimer = nullptr;
+    QSet<QString> m_displayedQueue;
+    // Per chat: the line our devices last said was read, the one awaited
+    // when it isn't here yet, and the time up to which all is read.
+    QHash<QString, QString> m_displayedPublished;
+    QHash<QString, QString> m_displayedPending;
+    QHash<QString, QDateTime> m_displayedUntil;
     QTimer *m_reconnectTimer = nullptr;
     int m_reconnectFailures = 0;
     QDate m_today = QDate::currentDate();

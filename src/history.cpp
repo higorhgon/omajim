@@ -742,6 +742,30 @@ HistoryEntry History::findByAnyId(const QString &peer, const QString &id) const 
     return query.exec() && query.next() ? read(query, peer) : HistoryEntry{};
 }
 
+QString History::lastArchiveId(const QString &peer) const {
+    if (!isOpen())
+        return {};
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare(QStringLiteral("SELECT archive_id FROM messages WHERE peer = ? AND archive_id <> ''"
+                                 " ORDER BY stamp DESC, id DESC LIMIT 1"));
+    query.addBindValue(peer);
+    return query.exec() && query.next() ? query.value(0).toString() : QString();
+}
+
+int History::incomingAfter(const QString &peer, const HistoryEntry &line) const {
+    if (!isOpen())
+        return 0;
+    QSqlQuery query(QSqlDatabase::database(m_connection));
+    query.prepare(QStringLiteral("SELECT COUNT(*) FROM messages WHERE peer = ? AND outgoing = 0"
+                                 " AND (stamp > ? OR (stamp = ? AND id > ?))"));
+    const qint64 stamp = line.stamp.toMSecsSinceEpoch();
+    query.addBindValue(peer);
+    query.addBindValue(stamp);
+    query.addBindValue(stamp);
+    query.addBindValue(line.id);
+    return query.exec() && query.next() ? query.value(0).toInt() : 0;
+}
+
 QList<Reaction> History::reactions(const QString &peer, const QString &messageId) const {
     QList<Reaction> reactions;
     if (!isOpen() || messageId.isEmpty())
