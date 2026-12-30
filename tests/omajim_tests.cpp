@@ -879,6 +879,64 @@ private slots:
         QVERIFY(messages->data(messages->index(1), MessageModel::UrlRole).toString().contains("\"reason\":\"spam\""));
     }
 
+    void groupsShowWhoReadHowFar() {
+        QTemporaryDir dir;
+        FakeSecretStore secrets;
+        Backend backend(dir.filePath("config"), dir.filePath("data"), nullptr, &secrets);
+        backend.setStatus("offline");
+        backend.signIn("alice@example.org", "secret", "127.0.0.1:1", false);
+        auto *bookmarks = backend.client()->findExtension<QXmppPepBookmarkManager>();
+        emit bookmarks->bookmarksAdded({QXmppMucBookmark("team@rooms.example.org", "Team", false, {}, {})});
+        backend.openChat("team@rooms.example.org");
+        auto *muc = backend.client()->findExtension<QXmppMucManagerV2>();
+        auto *messages = backend.messages();
+        auto line = [](const QString &nick, const QString &id, const QString &stanzaId, const QString &body) {
+            QXmppMessage message("team@rooms.example.org/" + nick, "alice@example.org", body);
+            message.setType(QXmppMessage::GroupChat);
+            message.setId(id);
+            message.setStanzaIds({QXmppStanzaId{stanzaId, "team@rooms.example.org"}});
+            message.setStamp(QDateTime::currentDateTimeUtc().addSecs(-100 + stanzaId.mid(1).toInt()));
+            return message;
+        };
+        auto marker = [](const QString &nick, const QString &id) {
+            QXmppMessage message("team@rooms.example.org/" + nick, "alice@example.org");
+            message.setType(QXmppMessage::GroupChat);
+            message.setMarker(QXmppMessage::Displayed);
+            message.setMarkerId(id);
+            return message;
+        };
+        const auto readers = [&](int row) {
+            QStringList names;
+            for (const QVariant &reader : messages->data(messages->index(row), MessageModel::ReadersRole).toList())
+                names << reader.toMap().value("name").toString();
+            return names;
+        };
+        emit muc->messageReceived("team@rooms.example.org", line("bob", "r1", "s1", "um"));
+        emit muc->messageReceived("team@rooms.example.org", line("carol", "r2", "s2", "dois"));
+        QCOMPARE(messages->rowCount(), 2);
+
+        // Dave read the first; markers are no lines of their own.
+        emit muc->messageReceived("team@rooms.example.org", marker("dave", "s1"));
+        QCOMPARE(messages->rowCount(), 2);
+        QCOMPARE(readers(0), QStringList{"dave"});
+        // Then the second: he moves there.
+        emit muc->messageReceived("team@rooms.example.org", marker("dave", "s2"));
+        QCOMPARE(readers(0), QStringList());
+        QCOMPARE(readers(1), QStringList{"dave"});
+        // A late marker for an older line doesn't take him back.
+        emit muc->messageReceived("team@rooms.example.org", marker("dave", "s1"));
+        QCOMPARE(readers(1), QStringList{"dave"});
+        // Ours, back from the room, isn't shown.
+        emit muc->messageReceived("team@rooms.example.org", marker("alice", "s2"));
+        emit muc->messageReceived("team@rooms.example.org", marker("bob", "s2"));
+        QCOMPARE(readers(1), (QStringList{"bob", "dave"}));
+
+        // Kept: there again when the room is opened again.
+        backend.openChat("carol@example.org");
+        backend.openChat("team@rooms.example.org");
+        QCOMPARE(readers(1), (QStringList{"bob", "dave"}));
+    }
+
     void roomsListFirstAndKeepWhoWrote() {
         QTemporaryDir dir;
         FakeSecretStore secrets;

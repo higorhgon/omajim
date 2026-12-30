@@ -41,6 +41,7 @@ public:
         SendStateRole,
         DayRole,
         LinkPreviewRole,
+        ReadersRole,
     };
 
     explicit MessageModel(QObject *parent = nullptr);
@@ -71,6 +72,9 @@ public:
     // site, image}); empty for none. Rebuilt from the cache, like pictures.
     void setLinkPreview(qint64 id, const QVariantMap &preview);
     void clearLinkPreviews();
+    // Who in a group read up to each line, [{name, avatar, key}]: all at
+    // once, since each reader moves from one line to another.
+    void setReaders(const QHash<qint64, QVariantList> &readers);
     // What a line answers ({name, text, id}) and its reactions
     // ([{emoji, count, mine, who}]), worked out by the backend.
     void setReply(qint64 id, const QVariantMap &reply);
@@ -109,6 +113,7 @@ private:
     QHash<qint64, QString> m_previews;
     QHash<qint64, QString> m_routes;
     QHash<qint64, QVariantMap> m_linkPreviews;
+    QHash<qint64, QVariantList> m_readers;
     QSet<qint64> m_selected;
     QSet<qint64> m_held;
     QHash<qint64, QVariantMap> m_replies;

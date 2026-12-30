@@ -54,6 +54,14 @@ struct HistoryEntry {
 
 // One person's reactions to a message (XEP-0444): they always come as the
 // whole set, which replaces the one before.
+// How far someone in a group read: the line, by its id, and when that
+// line was written, to tell which of two is further on.
+struct ReadMarker {
+    QString reader;
+    QString messageId;
+    QDateTime stamp;
+};
+
 struct Reaction {
     QString sender;
     QStringList emojis;
@@ -120,6 +128,10 @@ public:
     // Takes a line out of the history, with its reactions: deleted here
     // only, the others still have it.
     void remove(qint64 id, const QString &peer, const QStringList &messageIds);
+    // Someone in a group read up to a line written then; kept only when
+    // it's further on than what they had read. Whether it changed.
+    bool setReadMarker(const QString &peer, const QString &reader, const QString &messageId, const QDateTime &stamp);
+    QList<ReadMarker> readMarkers(const QString &peer) const;
     // The server's id of one of our room lines, from its echo: the room's
     // id for it is what retractions and replies point at.
     void rememberArchiveId(const QString &peer, const QString &xmppId, const QString &archiveId);

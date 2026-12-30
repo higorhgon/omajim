@@ -377,14 +377,19 @@ Backend::Backend(const QString &configDirectory, const QString &dataDirectory, F
         if (QXmppUtils::jidToBareJid(service).toLower() == m_jid)
             applyDisplayed(normalizedJid(chat), stanzaId);
     };
+    // A conversation (re)loaded: who read how far in it, if it's a group.
+    connect(&m_messages, &QAbstractItemModel::modelReset, this, &Backend::refreshReaders);
     m_displayedTimer = new QTimer(this);
     m_displayedTimer->setSingleShot(true);
     // Read a while, then told: a burst of lines is one publish.
     m_displayedTimer->setInterval(2000);
     connect(m_displayedTimer, &QTimer::timeout, this, [this] {
         const QSet<QString> chats = std::exchange(m_displayedQueue, {});
-        for (const QString &chat : chats)
+        for (const QString &chat : chats) {
             publishDisplayed(chat);
+            if (m_rooms.contains(chat))
+                sendRoomMarker(chat);
+        }
     });
     m_bookmarks = m_client->addNewExtension<QXmppPepBookmarkManager>();
     m_muc = m_client->addNewExtension<QXmppMucManagerV2>();
@@ -1266,6 +1271,7 @@ void Backend::leaveAccount() {
     m_displayedPublished.clear();
     m_displayedPending.clear();
     m_displayedUntil.clear();
+    m_roomMarked.clear();
     m_sending.clear();
     m_fetchingAvatars.clear();
     m_proxy.clear();
@@ -2442,6 +2448,69 @@ bool Backend::readElsewhere(const HistoryEntry &entry) {
     return until != m_displayedUntil.cend() && entry.stamp < *until;
 }
 
+void Backend::noteRead(const QString &peer, const QString &reader, const QString &messageId) {
+    const HistoryEntry line = m_history.findByAnyId(peer, messageId);
+    if (line.id == 0 || reader.isEmpty())
+        return;
+    if (m_history.setReadMarker(peer, reader, messageId, line.stamp) && peer == m_currentChat)
+        refreshReaders();
+}
+
+QVariantMap Backend::readerInfo(const QString &peer, const QString &reader) const {
+    QString name = reader;
+    QString avatar;
+    if (isWhatsApp()) {
+        name = m_contacts.nameOf(reader);
+        avatar = m_avatars ? m_avatars->pathFor(reader) : QString();
+    } else if (const auto room = m_muc->findRoom(peer)) {
+        for (const QXmppMucParticipant &participant : room->participants()) {
+            if (participant.nickname().value() != reader)
+                continue;
+            const QString bare = QXmppUtils::jidToBareJid(participant.jid().value());
+            if (!bare.isEmpty() && m_avatars)
+                avatar = m_avatars->pathFor(bare);
+            break;
+        }
+    }
+    return {{"key", reader}, {"name", name}, {"avatar", avatar.isEmpty() ? QString() : fileUrl(avatar)}};
+}
+
+void Backend::refreshReaders() {
+    QHash<qint64, QVariantList> readers;
+    if (m_rooms.contains(m_currentChat)) {
+        const QString self = isWhatsApp() ? m_jid : roomNickname(m_currentChat);
+        for (const ReadMarker &marker : m_history.readMarkers(m_currentChat)) {
+            if (marker.reader == self)
+                continue;
+            const int row = m_messages.rowOfMessage(marker.messageId);
+            if (row >= 0)
+                readers[m_messages.entries().at(row).id] << readerInfo(m_currentChat, marker.reader);
+        }
+    }
+    m_messages.setReaders(readers);
+}
+
+void Backend::sendRoomMarker(const QString &room) {
+    if (!sendReadMarkers() || isWhatsApp() || room != m_currentChat || !m_client->isAuthenticated())
+        return;
+    auto joined = m_muc->findRoom(room);
+    if (!joined || !joined->joined().value())
+        return;
+    // The newest of theirs, by the room's id for it, as XEP-0333 asks.
+    QString id;
+    const QList<HistoryEntry> &entries = m_messages.entries();
+    for (qsizetype i = entries.size() - 1; i >= 0 && id.isEmpty(); --i)
+        if (!entries[i].outgoing && !entries[i].archiveId.isEmpty())
+            id = entries[i].archiveId;
+    if (id.isEmpty() || m_roomMarked.value(room) == id)
+        return;
+    m_roomMarked.insert(room, id);
+    QXmppMessage marker;
+    marker.setMarker(QXmppMessage::Displayed);
+    marker.setMarkerId(id);
+    joined->sendMessage(marker);
+}
+
 void Backend::queueDisplayed(const QString &chat) {
     if (chat.isEmpty() || isWhatsApp())
         return;
@@ -3392,6 +3461,15 @@ void Backend::ingestRoomMessage(const QString &roomJid, const QXmppMessage &mess
     if (const auto reaction = message.reaction()) {
         applyReaction(roomJid, QXmppUtils::jidToResource(message.from()), *reaction, delivery == Delivery::Live);
         return;
+    }
+    // Someone read up to a line (XEP-0333); ours, back from the room, isn't news.
+    if ((message.marker() == QXmppMessage::Displayed || message.marker() == QXmppMessage::Acknowledged)
+        && !message.markedId().isEmpty()) {
+        const QString nick = QXmppUtils::jidToResource(message.from());
+        if (!nick.isEmpty() && nick != roomNickname(roomJid))
+            noteRead(roomJid, nick, message.markedId());
+        if (message.body().isEmpty())
+            return;
     }
     // Taken back: by its writer here, by a moderator in messageRetracted.
     // Its body is only a fallback for apps that don't know retractions.

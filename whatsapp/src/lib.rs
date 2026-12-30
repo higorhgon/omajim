@@ -402,6 +402,9 @@ enum OutEvent {
         kind: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         until: Option<i64>,
+        // In a group, who read or got it: each participant sends their own.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reader: Option<String>,
     },
     Typing {
         chat: String,
@@ -2574,12 +2577,17 @@ impl Worker {
                     }
                     _ => None,
                 };
+                // The library leaves `is_group` unset on receipts; the chat's
+                // address says it.
+                let reader = (receipt.source.chat.is_group() && !receipt.source.is_from_me)
+                    .then(|| self.canonical(&receipt.source.sender));
                 if let Some(kind) = kind {
                     self.sink.emit(&OutEvent::Receipt {
                         chat,
                         message_ids: receipt.message_ids.iter().map(|id| id.to_string()).collect(),
                         kind: kind.to_owned(),
                         until: None,
+                        reader,
                     });
                 }
             }
@@ -2611,6 +2619,7 @@ impl Worker {
                         message_ids: Vec::new(),
                         kind: "read_self".to_owned(),
                         until: (through > 0).then_some(through),
+                        reader: None,
                     });
                 }
             }
